@@ -81,15 +81,43 @@ Source domain is read from dest-to-be source `.env.production` (`NEXT_PUBLIC_CLE
 `-WhatIf` first if the user wants a dry run.
 
 4. Robocopy exit **0–7** = success; **≥ 8** = stop.
-5. Report dest path, domain rewrite summary (**no secret values**), and next steps.
-6. **Do not** `git add` / commit `.env.local` or `.env.production`.
-7. **Do not** create GitHub/Amplify/Clerk unless the user asked. If they want a repo next: [git_new_project_setup.mdc](mdc:.cursor/rules/git_new_project_setup.mdc).
-8. **Local Clerk:** after the copy, keep `.env.local` satellite flags the same as the source (see **Local Clerk values**). A handoff that sets `NEXT_PUBLIC_CLERK_IS_SATELLITE=true` and `NEXT_PUBLIC_CLERK_DOMAIN` to the new host is for after that domain is registered in Clerk, not for `npm run dev` on localhost.
+5. Report dest path and domain rewrite summary (**no secret values**).
+6. **Required user reply after a successful copy** — always tell the user the folder copy is **done**, then list the **next project steps** they still need (do not imply the site is production-ready). Use this shape (fill in the real dest path / domain / tenant):
+
+```text
+Copying is done. The new project folder is ready at F:\project_workspace\<new-folder>
+(domain www.<new-domain>.com, tenant <tenant_id>).
+
+Next steps you still need to take:
+1. Add it as a new GitHub project (git init / gh repo create) — see git_new_project_setup.mdc
+2. Create a new logo for this tenant (replace template/source logos under public/)
+3. Set the Open Graph image to that logo in root layout metadata (metadataBase + openGraph.images + twitter.images) so WhatsApp/social previews show the icon
+4. Set up the email footer HTML in tenant settings
+5. Continue onboarding as needed: Clerk satellite domain, Amplify app + env, ads.txt / AdSense, and other tenant settings — see onboarding_new_customer_satellite_tenant.mdc and related rules
+```
+
+7. **Do not** `git add` / commit `.env.local` or `.env.production`.
+8. **Do not** create GitHub/Amplify/Clerk unless the user asked. If they want a repo next: [git_new_project_setup.mdc](mdc:.cursor/rules/git_new_project_setup.mdc).
+9. **Local Clerk:** after the copy, keep `.env.local` satellite flags the same as the source (see **Local Clerk values**). A handoff that sets `NEXT_PUBLIC_CLERK_IS_SATELLITE=true` and `NEXT_PUBLIC_CLERK_DOMAIN` to the new host is for after that domain is registered in Clerk, not for `npm run dev` on localhost.
 
 ```powershell
 cd F:\project_workspace\<new-folder>
 npm install
 ```
+
+---
+
+## **Post-copy checklist (agent must surface these)**
+
+After the script succeeds, the agent’s reply **must** include the handoff above. Expand only if the user asks; do not run infra steps unless requested:
+
+| Step | What | Rule / note |
+|---|---|---|
+| GitHub | New repo + remote for the dest folder | [git_new_project_setup.mdc](mdc:.cursor/rules/git_new_project_setup.mdc) |
+| Logo | New tenant logo assets under `public/` | Replace source branding |
+| Open Graph | Root `metadata` / `metadataBase` + `openGraph.images` (and twitter) pointing at the logo | Required for WhatsApp / social link previews (favicon alone is not enough) |
+| Email footer | Tenant-settings email footer HTML | Admin / tenant settings |
+| Satellite infra | Clerk domain, Amplify, DNS, ads.txt, remaining tenant settings | `application-deployments` [onboarding_new_customer_satellite_tenant.mdc](mdc:F:/project_workspace/application-deployments/.cursor/rules/onboarding_new_customer_satellite_tenant.mdc) |
 
 ---
 
@@ -142,11 +170,13 @@ That error is `NEXT_PUBLIC_CLERK_IS_SATELLITE=true` while `NEXT_PUBLIC_CLERK_SIG
 - ✅ Keep Clerk keys / Stripe keys as copied (same platform instance until infra onboarding)
 - ✅ Keep local `.env.local` Clerk satellite flags identical to the source (`IS_SATELLITE=false`, domain unset, relative `/sign-in` and `/sign-up`)
 - ✅ Treat dest `.env*` as secrets
+- ✅ After copy success, reply that copying is done and list GitHub / logo / Open Graph / email footer / remaining onboarding steps
 - ❌ Use [git_robocopy_mosc_sync.mdc](mdc:.cursor/rules/git_robocopy_mosc_sync.mdc) for a **new** customer folder (that rule overwrites **existing** test-site/template and **skips** `.env.local`)
 - ❌ Commit env files
 - ❌ Rewrite `NEXT_PUBLIC_PRIMARY_DOMAIN` or API hosts
 - ❌ Set `NEXT_PUBLIC_CLERK_IS_SATELLITE=true` or `NEXT_PUBLIC_CLERK_DOMAIN` in `.env.local` before the new domain is registered in Clerk
 - ❌ Register Route 53 / Amplify / Clerk as part of this copy
+- ❌ End the copy task without the post-copy handoff message
 
 ---
 
