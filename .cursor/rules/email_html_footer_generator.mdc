@@ -1,0 +1,74 @@
+---
+description: Create tenant-specific email-safe HTML footers from the live site footer for Tenant Settings upload (not the global dark generator).
+globs: public/images/**/email_footer.html, src/components/**/Footer*.tsx, src/components/auth/SatelliteFooter.tsx
+alwaysApply: false
+---
+
+# Email HTML Footer Generator
+
+## **When to use**
+
+Use this rule when the user asks to create, regenerate, or adapt an **email footer HTML** file for a tenant (manual payment / transactional emails, Contact Us, etc.) that will be uploaded under **Tenant Settings → Customization → Email Footer HTML**.
+
+## **Goal**
+
+Produce a **tenant-specific** email-safe HTML snippet that visually matches that site’s public footer branding, suitable for S3 upload as `emailFooterHtmlUrl`.
+
+## **What to look at first**
+
+1. **Live site footer for that brand** (colors, logo treatment, columns, links, contact):
+   - [Footer.tsx](mdc:src/components/Footer.tsx) — main app footer
+   - [SatelliteFooter.tsx](mdc:src/components/auth/SatelliteFooter.tsx) — satellite domains
+   - [charity-sections/Footer.tsx](mdc:src/components/charity-sections/Footer.tsx) — charity theme
+   - Site-specific / organic CSS (e.g. kcnj cream palette) when the tenant uses a branded public site
+2. **Tenant settings**: logo URL, org name, contact email/phone/address, website URLs
+3. **Structure reference only** (do not copy branding onto other tenants):
+   - [email_footer.html](mdc:public/images/keralacenter_email/email_footer.html)
+
+## **Email constraints (required)**
+
+- Table-based layout (`role="presentation"`, nested tables)
+- **Inline CSS only** — no React, no Tailwind classes, no external stylesheets
+- **Full width for transactional tenant footers:** outer table `width="100%"` and `style="width:100%;..."` — do **not** center with `max-width:600px;margin:0 auto` (that leaves a middle column under full-bleed headers). Inner content columns may still use padding.
+- Absolute `https://` links for the tenant’s public site
+- Prefer Arial/Helvetica stack for body text
+- Optional logo placeholder: `{{LOGO_URL}}` — batch-jobs replaces this with `tenant_settings.logoImageUrl` when sending
+- Keep file small; avoid scripts and web fonts
+
+## **Workflow**
+
+1. Identify the tenant and which footer component / palette applies.
+2. Extract brand colors, logo aspect, Quick Links / Ways to Help (or equivalent) link set, and Get in Touch fields.
+3. Write or update HTML under e.g. `public/images/<tenant_slug>_email/email_footer.html`.
+4. Tell the admin to:
+   - Open Tenant Settings → Customization for that tenant (saved record required)
+   - Upload the `.html` file (replaces S3 object at `emailFooterHtmlUrl`)
+   - Open the linked URL and confirm layout/colors
+   - Restart **adwiise-agent-batch-jobs** (or wait for `tenantFooterHtmlCache` eviction) before testing emails
+
+## **How batch-jobs uses the file**
+
+- Reads `tenant_settings.emailFooterHtmlUrl`
+- Downloads HTML from **S3** (not from the local `public/` tree)
+- Substitutes `{{LOGO_URL}}` when present
+- Caches in `tenantFooterHtmlCache` — stale HTML persists until restart/eviction
+
+## **DO**
+
+- ✅ Match **that tenant’s** public footer branding
+- ✅ Use tables + inline styles; outer footer **full width** (`width:100%`)
+- ✅ Keep contact/links accurate for the tenant
+- ✅ Document upload + batch-jobs restart after creating the file
+
+## **DON'T**
+
+- ❌ Do not reintroduce a Tenant Settings “Add site footer” checkbox that auto-uploads a generic dark generator
+- ❌ Do not “fix” one tenant by changing the global palette in [siteFooterEmailHtml.ts](mdc:src/lib/newsletter/siteFooterEmailHtml.ts) (that module is for newsletter/promotion template injection only)
+- ❌ Do not assume cream (`#f5ead8`) or dark (`#111827`) for every tenant
+- ❌ Do not tell admins that batch-jobs reads the local repo file without an S3 upload
+- ❌ Do not ship transactional footers with `max-width:600px;margin:0 auto` (centers a narrow strip; looks wrong under full-bleed headers)
+
+## **Related**
+
+- Tenant Settings upload UI: [TenantSettingsForm.tsx](mdc:src/app/admin/tenant-management/components/TenantSettingsForm.tsx)
+- Batch footer load: `EmailContentBuilderService.getTenantEmailFooterHtml` in adwiise-agent-batch-jobs

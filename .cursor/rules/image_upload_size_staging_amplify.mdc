@@ -1,0 +1,138 @@
+---
+description: Image upload size limits, Amplify/Next body caps, and S3 staging checklist for every admin image upload feature
+globs: "**/FacilitiesAdminClient.tsx,**/ApiServerActions.ts,**/next.config.mjs,**/directMediaUpload.ts,**/stagedUploadField.ts,**/*Upload*.tsx,**/*Upload*.ts,**/TenantSettingsForm.tsx"
+alwaysApply: false
+---
+
+# Image Upload Size & S3 Staging (Amplify / Next)
+
+## **Problem**
+
+- AWS Amplify and Next.js middleware truncate large multipart bodies (~**6–10 MB**). Symptom: `Request body exceeded 10MB` → `Unexpected end of form` / HTTP 413 / Server Action 500.
+- `serverActions.bodySizeLimit` alone is **not** enough — also raise middleware/proxy body size.
+- Files above ~4 MB must **not** ride through the Next app as raw multipart; stage to S3 first.
+
+## **S3: one-time platform vs per-feature**
+
+### **One-time setup (do not redo per image UI)**
+
+These are shared platform pieces — configure once per environment/app:
+
+| Piece | Role |
+|-------|------|
+| Backend S3 bucket + IAM / credentials | Storage for staged blobs and final media |
+| Backend multipart resolver for `__staged__.<field>` | Turns staged JSON refs into files on **every** upload endpoint |
+| Presign API (`/api/proxy/event-medias/direct-upload/presign`) | Browser PUTs large files straight to S3 |
+| Shared helpers [`directMediaUpload.ts`](mdc:src/lib/media/directMediaUpload.ts), [`stagedUploadField.ts`](mdc:src/lib/media/stagedUploadField.ts) | `stageFileIfLarge`, `appendUploadFile`, `UploadFileInput` |
+| App [`next.config.mjs`](mdc:next.config.mjs) body limits | Raise once per Next app (see below) |
+
+You do **not** need a new S3 bucket or new staging service for each image upload button.
+
+### **Per image-upload feature (must wire every time)**
+
+Each new upload UI still needs the client + server-action checklist below so large files use the existing staging path.
+
+## **Limits (canonical)**
+
+| Setting | Value | Where |
+|---------|-------|--------|
+| Stage threshold | **4 MB** (`STAGE_THRESHOLD_BYTES`) | [`directMediaUpload.ts`](mdc:src/lib/media/directMediaUpload.ts) — above this → S3 first |
+| Next proxy body | **80 MB** | `experimental.proxyClientMaxBodySize` only (do **not** also set `middlewareClientMaxBodySize` — Next 16 rejects both) |
+| Server Actions body | **80 MB** | `experimental.serverActions.bodySizeLimit` |
+| Product UI max (facility banner) | **80 MB** | Facilities campus hero |
+| Product UI max (space header) | **5 MB** | Space email/cover header (enforce in client) |
+
+Keep UI copy and client `file.size` checks aligned.
+
+## **Checklist — every new image upload feature**
+
+### **1. App config (once per Next app; verify if missing)**
+
+In [`next.config.mjs`](mdc:next.config.mjs):
+
+```js
+experimental: {
+  proxyClientMaxBodySize: '80mb', // not middlewareClientMaxBodySize (deprecated / mutually exclusive)
+  serverActions: { bodySizeLimit: '80mb' },
+},
+```
+
+Restart `next dev` after changing these.
+
+### **2. Client upload handler**
+
+```tsx
+import { stageFileIfLarge } from '@/lib/media/directMediaUpload';
+
+// 1) Validate type + product max size
+// 2) Require tenantId when multi-tenant admin
+const staged = await stageFileIfLarge(file, tenantId);
+await uploadXxxServer(id, staged); // NOT raw FormData with the File only
+```
+
+**Reference:** space header + facility banner in [`FacilitiesAdminClient.tsx`](mdc:src/app/admin/facilities/FacilitiesAdminClient.tsx) (`handleSpaceHeaderUpload`, `handleFacilityHeroUpload`).
+
+### **3. Server action**
+
+```ts
+import { appendUploadFile, type UploadFileInput } from '@/lib/media/stagedUploadField';
+
+export async function uploadXxxServer(id: number, file: UploadFileInput) {
+  const formData = new FormData();
+  appendUploadFile(formData, 'file', file); // File OR staged ref
+  // POST formData to backend upload URL (omit Content-Type; fetch sets boundary)
+}
+```
+
+**Do not** accept only `FormData` built on the client with a raw large `File` — that reintroduces the body-cap bug.
+
+**References:**
+
+- [`uploadFacilitySpaceEmailHeaderImageServer`](mdc:src/app/admin/facilities/ApiServerActions.ts)
+- [`uploadFacilityRentalsHeroImageServer`](mdc:src/app/admin/facilities/ApiServerActions.ts)
+- Tenant logo / email header / footer: [`TenantSettingsForm.tsx`](mdc:src/app/admin/tenant-management/components/TenantSettingsForm.tsx) + settings `ApiServerActions`
+
+### **4. Backend**
+
+- Endpoint must accept multipart **and** `__staged__.file` (already true for existing upload APIs that go through the shared resolver).
+- New backend upload routes: reuse the same staged-field resolver — do not invent a parallel path.
+
+## **DO / DON'T**
+
+```tsx
+// ✅ DO: stage then server action
+const staged = await stageFileIfLarge(file, tenantId);
+await uploadFacilitySpaceEmailHeaderImageServer(spaceId, staged);
+
+// ❌ DON'T: large File through Server Action FormData only
+const fd = new FormData();
+fd.append('file', file); // fails Amplify/Next when body > ~6–10MB
+await uploadXxxServer(spaceId, fd);
+```
+
+- ✅ Enforce client max size before upload
+- ✅ Pass `tenantId` into `stageFileIfLarge` in admin multi-tenant UIs
+- ✅ Match UI “max X MB” text to the constant you enforce
+- ❌ Rely only on `bodySizeLimit` without `proxyClientMaxBodySize`
+- ❌ Set both `proxyClientMaxBodySize` and `middlewareClientMaxBodySize` (Next 16 error)
+- ❌ Skip staging for “just one more” image field
+- ❌ Create a new S3 staging stack per feature
+
+## **Known wired features (examples)**
+
+Reuse the same helpers — already patterned:
+
+- Facilities: campus banner, space email/header image
+- Tenant settings: logo, email header image, email footer HTML file
+- Sponsors / performers / directors / executive committee / team members profile & poster uploads
+- Newsletter / promotion email template image uploads
+- Event media: prefer full direct-upload flow in [`directMediaUpload.ts`](mdc:src/lib/media/directMediaUpload.ts) for multi-file galleries
+
+## **Symptoms → fix**
+
+| Symptom | Fix |
+|---------|-----|
+| `Request body exceeded 10MB` / `Unexpected end of form` | Raise `proxyClientMaxBodySize`; use `stageFileIfLarge` |
+| Amplify 413 on upload | Stage files &gt; 4 MB; do not send raw large multipart through Amplify |
+| Upload works locally, fails on Amplify | Staging path missing or body limits not deployed |
+| Staged upload 400 on backend | Field not using `appendUploadFile` / `__staged__.file` |

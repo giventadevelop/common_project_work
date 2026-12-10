@@ -1,0 +1,130 @@
+---
+description: Shared @adwiise/site-features page width and side padding on multi/high-res screens
+globs: vendor/site-features/**/*, **/site-features.css, **/site-features-theme.css
+alwaysApply: false
+---
+
+# Site Features — Responsive Page Width (High-Res / Multi-Screen)
+
+## **Overview**
+Package-owned public flows (manual checkout, registration, facility rentals, event competitions, focus-group detail, team, etc.) share one page frame in [`vendor/site-features/src/styles/site-features.css`](mdc:vendor/site-features/src/styles/site-features.css). On wide / high-resolution displays (especially Chrome maximized on 1440p+), a too-small `--sf-max-width` left huge empty gutters. Width and side padding are controlled by **shared tokens** so every feature and every satellite stays consistent after sync.
+
+## **Problem Solved**
+- **Huge left/right gutters** on high-res screens when the form card stayed ~72–80rem wide
+- **One-off satellite or route CSS** that would drift across domains
+- **Hub-only edits** mistakenly assumed live on satellites without vendor sync
+
+## **Core Tokens (Level 1 theming)**
+
+Defaults live on `:where(:root)` (zero specificity) so a site theme always wins.
+
+| Token | Default | Role |
+| ---- | ---- | ---- |
+| `--sf-max-width` | `72rem` (~1152px) | Max width of `.sf-container`, flyer, fg-detail, team, competition pages |
+| `--sf-page-inline` | `clamp(1rem, 2.5vw, 2rem)` | Horizontal padding / flyer inset |
+
+### **Progressive breakpoints (DO keep these)**
+
+```css
+/* ✅ DO: step up max width on large / ultrawide viewports */
+@media (min-width: 1440px) {
+  :where(:root) { --sf-max-width: 90rem; }  /* 1440px */
+}
+@media (min-width: 1920px) {
+  :where(:root) { --sf-max-width: 105rem; } /* 1680px */
+}
+@media (min-width: 2560px) {
+  :where(:root) { --sf-max-width: 120rem; } /* 1920px */
+}
+```
+
+### **Page frame (DO use tokens, not hardcoded rem padding)**
+
+```css
+/* ✅ DO */
+.sf-container {
+  width: 100%;
+  max-width: var(--sf-max-width);
+  margin: 0 auto;
+  padding: 2.5rem var(--sf-page-inline) 3rem;
+}
+.sf-flyer {
+  width: calc(100% - (2 * var(--sf-page-inline)));
+  max-width: calc(var(--sf-max-width) - (2 * var(--sf-page-inline)));
+}
+```
+
+Phone override: under `639px`, set `--sf-page-inline: 0.75rem` and keep padding on `.sf-container` / `.sf-fg-detail` / `.sf-team` via that token.
+
+## **What inherits the fix (package-wide — not one screen)**
+
+Anything using `.sf-container`, `.sf-flyer`, `.sf-fg-detail`, `.sf-team`, or `.sf-competition-page`:
+
+| Feature | Routes / UI |
+| ---- | ---- |
+| Manual checkout | `/events/[id]/manual-checkout`, success |
+| Event registration | `/events/[id]/register`, success |
+| Event competitions | `/events/[id]/competitions/**` hub/catalog/winners/rules/register/my-registrations (package UI + `.sf-competition-page` / `.sf-container`) |
+| Facility rentals | `/facilities` form |
+| Focus groups | `/focus-groups/[slug]` detail |
+| Executive team | `/team` |
+
+**Not covered by package UI** (still per-satellite layout): full `/events/[id]` event-details shell (hero, Register/Tickets/Donate stack, sponsors block outside package agenda), Stripe ticket checkout (site-owned; content frame uses `--sf-max-width` / `--sf-page-inline` only — not a package port), donations, membership, polls, gallery page chrome. Agenda markup and **CompetitionCtaPair** (Competitions / View results) may live in the package but the surrounding event page shell is site-owned — embed `CompetitionCtaPair` in a centered band below the title.
+
+**Not limited to one domain** (e.g. Kerala Center / event 95). Once version **0.12.0+** is synced into a satellite’s `vendor/site-features`, all domains using that copy get the same width behavior (including competitions).
+
+## **Hub vs satellites (rollout)**
+
+```
+Package source (worktree adwiise-sf-wt and/or hub vendor/site-features)
+  → sync-sf.cmd (or copy)
+  → each satellite vendor/site-features
+  → commit vendor/ + package-lock.json
+  → Amplify deploy
+  → live site
+```
+
+- Editing the package **only in the hub** does **not** update production satellites.
+- Each satellite uses `"@adwiise/site-features": "file:vendor/site-features"`.
+- After a version bump, run `C:\Users\gain\sf-pilot\sync-sf.cmd`, set the vendor package version in each site’s lockfile (e.g. **0.11.1**), commit `vendor/` + lockfile, deploy.
+- Chrome vs Edge “looks fine” differences are usually window size / zoom / display scaling — same CSS; fix the shared tokens, do not add browser-specific CSS.
+
+## **Site overrides (allowed)**
+
+In the satellite’s [`site-features-theme.css`](mdc:src/styles/site-features-theme.css) (or equivalent):
+
+```css
+/* ✅ DO: Level 1 token override for one brand’s preference */
+:root {
+  --sf-max-width: 100rem;
+  --sf-page-inline: 1.5rem;
+}
+```
+
+## **DO**
+- ✅ Change width/padding in the **package** CSS tokens so all `sf-*` frames update together
+- ✅ Keep progressive `--sf-max-width` breakpoints and fluid `--sf-page-inline`
+- ✅ Override only via `--sf-*` in the site theme when a brand needs a different width
+- ✅ Sync + deploy **every** satellite after a package bump that includes layout CSS
+- ✅ Verify on a wide Chrome window: manual-checkout and register (and facilities/team if enabled)
+
+## **DON'T**
+- ❌ Fix gutters only on one route (e.g. only ManualCheckoutForm) with a local `max-w-*` or inline style
+- ❌ Patch only one satellite’s app CSS while leaving `vendor/site-features` stale
+- ❌ Assume hub `vendor/site-features` is live on keralacenter.org / other satellites without sync
+- ❌ Use `100vw`-only layouts that ignore `--sf-max-width` (breaks flyer calc and theming)
+- ❌ Add Chrome-only or Edge-only width hacks
+
+## **Rollout checklist**
+1. Bump `@adwiise/site-features` (patch for CSS layout: e.g. 0.11.1)
+2. Ensure source + hub [`vendor/site-features`](mdc:vendor/site-features) include the token/breakpoint changes
+3. Run `C:\Users\gain\sf-pilot\sync-sf.cmd` (or copy into each site’s `vendor/site-features`)
+4. Update each satellite `package-lock.json` vendor version by hand if needed
+5. Commit `vendor/` + lockfile on each satellite; deploy
+6. Hard-refresh a wide Chrome window on manual-checkout and register; confirm modest side padding only
+
+## **References**
+- CSS: [`vendor/site-features/src/styles/site-features.css`](mdc:vendor/site-features/src/styles/site-features.css) (`--sf-max-width`, `--sf-page-inline`, `.sf-container`)
+- Package README tokens: [`vendor/site-features/README.md`](mdc:vendor/site-features/README.md)
+- Developer / sync guide: [`SHARED_SITE_FEATURES.help.md`](mdc:src/app/admin/satellite-domains/help/SHARED_SITE_FEATURES.help.md)
+- Theming contract: Level 1 tokens in the same help guide

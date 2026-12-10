@@ -1,0 +1,72 @@
+---
+description: Colocate Admin Help Chat page guides under admin/<feature>/help (Manual Payments pattern); do not put generatable guides only in MANUAL_PAGE_GUIDES.
+globs: src/app/admin/**/help/**/*, src/lib/adminHelp/knowledge/**/*, scripts/generate-admin-help-page-guides.ts
+alwaysApply: false
+---
+
+# Admin Help Chat — Colocated Page Guides (Manual Payments Pattern)
+
+## **Problem this rule prevents**
+
+`npm run help:guides` **skips** any `featureKey` listed in `MANUAL_PAGE_GUIDES`. Putting a full feature guide only there means Bedrock never regenerates it into `pageGuides.generated.json`, and colocated workflow docs are ignored for that key.
+
+Facility Rentals follows Manual Payments: **generate**, do not hand-stall in `MANUAL_PAGE_GUIDES`.
+
+## **Canonical pattern (DO)**
+
+1. **Route map** — Add `/admin/<segment>` in [routeMap.ts](mdc:src/lib/adminHelp/knowledge/routeMap.ts) with a stable `featureKey` (e.g. `facility-rentals`, `manual-payments`).
+2. **Hub tile (if on Admin Home)** — Mirror the same `featureKey` in [hubGuides.ts](mdc:src/lib/adminHelp/knowledge/hubGuides.ts).
+3. **Colocate Help sources** under the admin page folder:
+
+```text
+src/app/admin/<feature>/help/
+  README.md                 # how to regenerate this feature
+  <NAME>.help.md            # prose fed to Bedrock (source of truth for Help Chat)
+  <NAME>.html               # copy of public operator/dialog HTML (staleness hash only)
+```
+
+4. **Keep public HTML in sync** — Human-facing copy may live under `documentation/` or `public/documentation/`; the `help/` HTML is a copy for the generator.
+5. **Optional short chunks** — Add how-tos / operator rows in [howTos.ts](mdc:src/lib/adminHelp/knowledge/howTos.ts) / [operatorGuides.ts](mdc:src/lib/adminHelp/knowledge/operatorGuides.ts) with the **same** `featureKey`.
+6. **Generate** (do not edit `pageGuides.generated.json` by hand):
+
+```bash
+npm run help:guides -- --only <featureKey>
+# optional: npm run help:guides:check
+```
+
+Generator: [generate-admin-help-page-guides.ts](mdc:scripts/generate-admin-help-page-guides.ts)  
+Output: [pageGuides.generated.json](mdc:src/lib/adminHelp/knowledge/generated/pageGuides.generated.json)
+
+## **MANUAL_PAGE_GUIDES — when only**
+
+Use [pageGuides.ts](mdc:src/lib/adminHelp/knowledge/pageGuides.ts) `MANUAL_PAGE_GUIDES` **only** for rare, hand-reviewed pages that must never be Bedrock-regenerated (today: Tenant Settings–style exceptions).
+
+```typescript
+// ❌ DON'T: put a feature you want help:guides to own into MANUAL_PAGE_GUIDES
+// ✅ DO: leave featureKey out of MANUAL_PAGE_GUIDES so help:guides writes pageGuides.generated.json
+```
+
+A manual entry with the same `featureKey` **wins over** (and blocks regenerating) the generated guide.
+
+## **`.help.md` checklist**
+
+- State `Feature key: \`<featureKey>\`` and admin path(s) near the top.
+- Workflow rules operators need that are **not** only on-screen labels.
+- End with the regenerate one-liner: `npm run help:guides -- --only <featureKey>`.
+- After edits: update colocated HTML + public doc, then re-run `help:guides`.
+
+## **Reference implementations**
+
+| Feature | `featureKey` | Colocated help |
+|---------|--------------|----------------|
+| Manual Payments | `manual-payments` | [src/app/admin/manual-payments/help/](mdc:src/app/admin/manual-payments/help) |
+| Facility Rentals | `facility-rentals` | [src/app/admin/facilities/help/](mdc:src/app/admin/facilities/help) |
+| Shared site features | `satellite-domains` | [src/app/admin/satellite-domains/help/](mdc:src/app/admin/satellite-domains/help) |
+
+## **Quick decision**
+
+```
+Need Help Chat coverage for an admin feature?
+  ├─ Want Bedrock + UI extract + workflow docs? → help/ colocated + NOT in MANUAL_PAGE_GUIDES → help:guides
+  └─ Must stay hand-authored forever?         → MANUAL_PAGE_GUIDES only (rare)
+```

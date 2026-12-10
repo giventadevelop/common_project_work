@@ -1,0 +1,270 @@
+---
+description: Paginated admin listing pages — tabs, full-width tables, large icon buttons, field labels with samples, search groups, View modal, custom confirm/success dialogs. No gray action buttons.
+globs: src/app/admin/**/*.{tsx,ts}, src/components/admin/**/*.{tsx,ts}
+alwaysApply: false
+---
+
+# Listing Table Rows Styling (Paginated)
+
+Canonical pattern for admin **tabbed listing** pages with create/search forms, full-width tables, large action icons, pagination, and custom dialogs.
+
+**Reference:** [`src/app/admin/facilities/FacilitiesAdminClient.tsx`](mdc:src/app/admin/facilities/FacilitiesAdminClient.tsx)
+
+Related rules: [Pagination Footer](mdc:.cursor/rules/pagination_footer_styling.mdc), [Admin Action Buttons](mdc:.cursor/rules/admin_action_buttons_styling.mdc), [Icon/Button Styles](mdc:.cursor/rules/icons_buttons_styles.mdc), [Dialog Buttons](mdc:.cursor/rules/dialog_button_styling.mdc).
+
+---
+
+## **1. Page width**
+
+- Listing content should **span the page** — prefer `w-full max-w-none` over narrow `max-w-7xl` for table-heavy admin pages.
+- Tables: `w-full min-w-full table-auto` inside `overflow-x-auto` (no fixed `minWidth: 720px` that squeezes rows).
+
+```tsx
+// ✅ DO: page shell
+<div className="w-full max-w-none mx-auto px-3 sm:px-6 lg:px-8">
+
+// ✅ DO: table wrapper
+<div className="w-full bg-white shadow-md rounded-lg overflow-hidden border border-gray-300">
+  <div className="w-full overflow-x-auto">
+    <table className="w-full min-w-full table-auto divide-y divide-gray-300">
+```
+
+---
+
+## **2. Tabular tabs (top navigation)**
+
+- **Large** tab buttons: `h-20 sm:h-24`, `rounded-2xl`, `px-5 sm:px-8`, `text-base sm:text-xl`, `shadow-md`, `hover:scale-105`.
+- Each tab has an **icon in a box**: `w-14 h-14 sm:w-16 sm:h-16 rounded-xl` with icon `w-9 h-9 sm:w-10 sm:h-10`.
+- **Unique color per tab** (never gray). Active: solid `bg-{color}-600 text-white` + `ring-4 ring-{color}-300`. Inactive: `bg-{color}-100` / `text-{color}-700` / icon box `bg-{color}-200`.
+
+| Tab role (example) | Color |
+|----|----|
+| Inbox / bookings | `violet` |
+| Spaces / rooms | `sky` |
+| Rates / money | `emerald` |
+| Blackouts / blocks | `amber` |
+
+```tsx
+const active = tab === t.id;
+const tc = ACTION_COLOR[TAB_COLOR[t.id]];
+<button
+  type="button"
+  className={`flex-shrink-0 h-20 sm:h-24 px-5 sm:px-8 rounded-2xl font-semibold text-base sm:text-xl flex items-center justify-center gap-3 sm:gap-4 transition-all duration-300 hover:scale-105 shadow-md ${
+    active ? `${tc.activeBtn} ring-4 ${tc.ring}` : `${tc.btn} ${tc.text}`
+  }`}
+  aria-pressed={active}
+>
+  <div className={`flex-shrink-0 w-14 h-14 sm:w-16 sm:h-16 rounded-xl flex items-center justify-center ${active ? 'bg-white/25' : tc.iconBg}`}>
+    <IconSvg path={...} className={`w-9 h-9 sm:w-10 sm:h-10 ${active ? 'text-white' : tc.icon}`} />
+  </div>
+  <span>{t.label}</span>
+</button>
+```
+
+---
+
+## **3. Action buttons (shape, icons, colors)**
+
+### Shape (all primary actions)
+
+- Height: `h-16`
+- Padding: `px-6 sm:px-8`
+- Radius: `rounded-xl`
+- Layout: `flex items-center justify-center gap-3`
+- Hover: `hover:scale-105 transition-all duration-300`
+- **Icon container:** `w-12 h-12 rounded-lg bg-{color}-200` with SVG `w-7 h-7 text-{color}-600`
+- **Label:** `font-semibold text-base sm:text-lg text-{color}-700`
+- Always set `title` + `aria-label`; use inline SVG (`viewBox="0 0 24 24"`, `strokeWidth={2}`), not react-icons for these buttons
+
+### Color map (CRITICAL — no gray)
+
+**Never use** `gray`, `slate`, `stone`, `zinc`, or `neutral` for action buttons (including Clear).
+
+| Action | Color |
+|-----|----|
+| Search | `teal` |
+| Clear (search filters) | `fuchsia` |
+| Save / create | `emerald` |
+| Update / edit submit | `blue` |
+| Cancel edit | `rose` |
+| Refresh | `indigo` |
+| Approve / confirm positive | `green` |
+| Deny / soft reject | `orange` |
+| Delete (dialog confirm) | `red` (dialog pattern) |
+| Pagination Prev/Next | `blue` |
+
+```tsx
+// ✅ DO: Clear is fuchsia, not gray
+<FacilityActionButton color="fuchsia" title="Clear search" iconPath={ICONS.clear}>
+  Clear
+</FacilityActionButton>
+
+// ❌ DON'T
+<button className="bg-gray-100 ...">Clear</button>
+```
+
+---
+
+## **4. Field labels with bracket samples**
+
+Every create/search field label shows **human samples in brackets** so operators know example values.
+
+```tsx
+function FieldLabel({ htmlFor, label, samples }: { htmlFor: string; label: string; samples: string }) {
+  return (
+    <label htmlFor={htmlFor} className="block text-sm font-medium text-gray-700 mb-1">
+      {label}{' '}
+      <span className="font-normal text-gray-500">({samples})</span>
+    </label>
+  );
+}
+
+// Usage
+<FieldLabel htmlFor="space-name" label="Name" samples="Parish Hall, Banquet Hall, Conference Room" />
+```
+
+- Samples are comma-separated real-world examples, not placeholders like “string”.
+- Use the same pattern on **search** fields and **create/edit** form fields.
+
+---
+
+## **5. Search form groups**
+
+- Wrap search in a soft card: `bg-gray-50 border border-gray-200 shadow-sm rounded-lg p-4 sm:p-6`
+- Layout: `flex flex-col sm:flex-row flex-wrap gap-4 items-end`
+- Each field: label + input/select + optional inline clear (`SearchFieldClearButton`)
+- Action cluster: Search (`teal`) + Clear (`fuchsia`) in `flex flex-wrap gap-3`
+- On submit: reset page to `0` and commit draft → applied search state
+- On Clear: reset draft + applied search + page to `0`
+
+```tsx
+<div className="bg-gray-50 border border-gray-200 shadow-sm rounded-lg p-4 sm:p-6">
+  <form className="flex flex-col sm:flex-row flex-wrap gap-4 items-end" onSubmit={...}>
+    <SearchTextField ... />
+    <SearchSelectField ... />
+    <div className="flex flex-wrap gap-3">
+      <FacilityActionButton type="submit" color="teal" ...>Search</FacilityActionButton>
+      <FacilityActionButton color="fuchsia" ...>Clear</FacilityActionButton>
+    </div>
+  </form>
+</div>
+```
+
+---
+
+## **6. Table headers, rows, and Actions column**
+
+### Cells
+
+```tsx
+const thClass =
+  'px-4 sm:px-6 py-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-b border-r border-gray-300 last:border-r-0 whitespace-nowrap';
+const tdClass =
+  'px-4 sm:px-6 py-4 text-sm text-gray-900 border-r border-gray-200 last:border-r-0 align-middle';
+```
+
+### Rows
+
+- Alternating: `index % 2 === 0 ? 'bg-white' : 'bg-blue-50'`
+- Hover: `hover:bg-yellow-100 transition-colors`
+- Status chips: `inline-flex px-2 py-1 text-xs font-semibold rounded-full` with semantic colors (green active, cyan public, etc.)
+
+### Actions column
+
+- Give the Actions cell room: `min-w-[16rem]`
+- Use [`AdminTableActionButtons`](mdc:src/components/admin/AdminTableActionButtons.tsx) with **`size="large"`** (not `compact`)
+- Always include **View** (`onView`) eye icon when details exist; Edit/Delete as needed
+
+```tsx
+<td className={`${tdClass} min-w-[16rem]`}>
+  <AdminTableActionButtons
+    size="large"
+    onView={() => openDetails(row)}
+    onEdit={() => startEdit(row)}
+    onDelete={() => requestDelete(...)}
+    viewTitle="View details"
+    editTitle="Edit"
+    deleteTitle="Delete"
+  />
+</td>
+```
+
+Large icon sizes (in `AdminTableActionButtons`): container `w-20 h-20 sm:w-24 sm:h-24`, icon `w-12 h-12 sm:w-14 sm:h-14`. View = green eye; Edit = blue; Delete = red.
+
+---
+
+## **7. View (eye) → large detail modal**
+
+- Eye opens a **near-fullscreen** detail dialog (portal), not a tiny popover.
+- Modal: `w-[96vw] max-w-7xl max-h-[95vh]`, header `text-2xl sm:text-3xl`, detail rows `text-base sm:text-lg`, Escape + backdrop close.
+- Show **all** DTO fields as label/value rows (empty → italic “(empty)”).
+
+---
+
+## **8. Pagination footer**
+
+Follow [pagination_footer_styling.mdc](mdc:.cursor/rules/pagination_footer_styling.mdc), with **larger** Prev/Next for listing pages:
+
+- Button: `h-16 px-6 sm:px-8 rounded-xl text-base sm:text-lg` + icon box `w-12 h-12`
+- Page info pill centered between buttons
+- Item count below; empty state uses orange info chip
+- Zero-based page index in state; display as `page + 1`
+- Disable Prev/Next when at ends or `loading`
+
+---
+
+## **9. Custom dialogs (never `alert` / `confirm`)**
+
+### Delete confirmation
+
+- Use Radix `AlertDialog` with styled footer per [dialog_button_styling.mdc](mdc:.cursor/rules/dialog_button_styling.mdc)
+- Cancel = blue Keep/Cancel; Confirm = red Delete with loading spinner
+- Flow: `requestDelete` → dialog open → `executeDelete` → close → success dialog
+
+### Success (save / update / delete / approve / deny)
+
+- Use [`SuccessDialog`](mdc:src/components/SuccessDialog.tsx) — not a green banner alone and not `alert()`
+- Title + message, OK button
+
+```tsx
+// ❌ DON'T
+if (!confirm('Delete?')) return;
+alert('Saved');
+
+// ✅ DO
+requestDelete(resource, id, label);
+showSuccess('Space saved', 'The new space was saved successfully.');
+```
+
+---
+
+## **10. Checklist for a new paginated listing tab**
+
+- [ ] Full-width page + full-width table
+- [ ] Large colored tab (unique color + icon) if multi-tab
+- [ ] Create form: `FieldLabel` with bracket samples; Save emerald / Update blue; Cancel edit rose
+- [ ] Search card: samples on every field; Search teal + Clear fuchsia
+- [ ] Table: alternating rows, yellow hover, large View/Edit/Delete
+- [ ] View opens large detail modal with all fields
+- [ ] Pagination footer (large Prev/Next)
+- [ ] Delete = custom AlertDialog; success = SuccessDialog
+- [ ] **No gray action buttons**
+- [ ] All buttons have icons + `title` / `aria-label`
+
+---
+
+## **Anti-patterns**
+
+```tsx
+// ❌ Narrow page + cramped table
+<div className="max-w-5xl mx-auto">
+<table style={{ minWidth: '720px' }}>
+
+// ❌ Tiny tabs / no icons
+<button className="px-4 py-2">Spaces</button>
+
+// ❌ Gray Clear / compact row actions / browser dialogs
+<button className="bg-gray-100">Clear</button>
+<AdminTableActionButtons compact onDelete={...} />
+confirm('Delete?');
+```

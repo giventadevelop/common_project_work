@@ -1,0 +1,113 @@
+---
+description: Plan multi-stack features across DB schema, adwiise-agent-service, batch-jobs, and admin (nextjs_api_routes + Modernizer)
+alwaysApply: false
+---
+
+# Multi-Stack Schema / Service / Batch / Admin Workflow
+
+## **Overview**
+
+Use this rule whenever a feature may touch **more than one** of: PostgreSQL schema, `adwiise-agent-service`, `adwiise-agent-batch-jobs`, or `adwiise-agent-admin`. Plan the stack end-to-end **before** coding. Prefer inspecting the canonical schema and existing APIs over inventing columns or endpoints.
+
+## **Core Repos (absolute paths)**
+
+| Layer | Path |
+| ---- | ---- |
+| **Schema** | `F:\project_workspace\adwiise-agent-database-repo` |
+| **Canonical SQL** | `F:\project_workspace\adwiise-agent-database-repo\SQLS\Current_Sqls\adwiise_agent_Latest_Schema.sql` |
+| **Schema guidelines** | `F:\project_workspace\adwiise-agent-database-repo\.cursor\rules\database_schema_guidelines.mdc` |
+| **REST API service** | `F:\project_workspace\adwiise-agent-service` |
+| **Batch / email jobs** | `F:\project_workspace\adwiise-agent-batch-jobs` |
+| **Admin Next.js** | `F:\project_workspace\adwiise-agent-admin` |
+| **Admin REST rules** | `F:\project_workspace\adwiise-agent-admin\.cursor\rules\nextjs_api_routes.mdc` |
+| **Java Modernizer** | `F:\project_workspace\adwiise-agent-service\.cursor\rules\modernizer-optional-orelsethrow.mdc` |
+
+## **When to Apply**
+
+- User asks to add or change a feature that may need tables/columns **and** API **and** UI
+- Build fails or behavior spans service ↔ batch ↔ admin
+- User pastes multi-stack planning context (schema path + service + batch + admin REST rules)
+
+## **Order of Work**
+
+```mermaid
+flowchart LR
+  inspect[Inspect schema]
+  plan[Plan layers]
+  db[DB if needed]
+  svc[Service]
+  batch[Batch jobs]
+  admin[Admin Next]
+  verify[Compile verify]
+  inspect --> plan --> db --> svc --> batch --> admin --> verify
+```
+
+1. **Inspect schema** — Read the relevant section of `adwiise_agent_Latest_Schema.sql`. Decide whether a new table, new column, or **no schema change** is appropriate.
+2. **Plan** — List files/APIs per layer; call out transient vs persisted fields.
+3. **Database (only if needed)** — Update canonical schema + dated migration under `SQLS/migrations/`; add Liquibase changelog in `adwiise-agent-service`. Follow [database_schema_guidelines.mdc](mdc:database_schema_guidelines.mdc) (or the copy in the database-repo): `id` + per-table sequence, `tenant_id`, timestamps/triggers, DROP/CREATE order, `setval` GREATEST, no mid-table splices.
+4. **Service** — Entity, DTO, MapStruct mapper, repository, resource, workflow. Keep DTO JavaBean accessors complete (getters/setters) for any field MapStruct or callers use.
+5. **Batch jobs** — When emails, schedulers, or service→batch HTTP payloads are involved (`/api/batch-jobs/...`), update request DTOs and job services in `adwiise-agent-batch-jobs`.
+6. **Admin** — Types, `ApiServerActions.ts`, UI. Call backend with `getApiBaseUrl()` + `fetchWithJwtRetry` per [nextjs_api_routes.mdc](mdc:nextjs_api_routes.mdc). No client-side direct backend URLs; no default `tenantId.equals` on proxy lists.
+7. **Verify** — `mvn -DskipTests compile` / `package` for Java (Modernizer runs on **package**); sanity-check admin types compile.
+
+## **Schema Decision Rules**
+
+### **DO add / change schema when**
+- Data must be queried, listed, or reported later
+- Multi-tenant rows need FK integrity
+- Status/history belongs in the database
+
+### **DON'T add a column when**
+- The value is **request-only** or **email-notification-only** and already lives on a related table (e.g. facility booking `manualPaymentMethodType` is transient on the booking DTO; the real method is on `facility_manual_payment_request.payment_method_type`)
+- A transient DTO field + re-apply after `toDto` is enough for one-shot notifications
+
+### **Schema edit hygiene**
+- ✅ Put new tables as full `CREATE TABLE` after parents; put new columns inside the table’s `CREATE TABLE` in the canonical file
+- ✅ Ship `SQLS/migrations/YYYYMMDDHHMMSS_*.sql` + Liquibase for existing databases
+- ❌ Never splice a new `CREATE TABLE` into the middle of another table’s definition
+- ❌ Never leave hardcoded `setval` without `GREATEST(COALESCE(MAX(id), 1), 1)`
+
+## **Java / Modernizer (service + batch)**
+
+- **Never call `Optional.get()`** — fails `modernizer-maven-plugin` on package (`Prefer java.util.Optional.orElseThrow`)
+- ✅ Required value: `orElseThrow()` / `orElseThrow(() -> …)`
+- ✅ Optional skip: `ifPresent`, `orElse(null)` + null check, or `orElse(default)`
+- After `isPresent()`, still use `orElseThrow()`, not `get()`
+- See [modernizer-optional-orelsethrow.mdc](mdc:F:/project_workspace/adwiise-agent-service/.cursor/rules/modernizer-optional-orelsethrow.mdc)
+
+## **MapStruct / DTO pitfalls**
+
+- A private field is **not** a bean property until getters/setters exist
+- `@Mapping(target = "transientField", ignore = true)` on `toDto` requires that property on the DTO
+- For DTO-only sources on `toEntity` / `partialUpdate`, use `@BeanMapping(ignoreUnmappedSourceProperties = "…")`
+
+## **Admin REST (nextjs_api_routes)**
+
+- Server actions: `fetchWithJwtRetry(\`${getApiBaseUrl()}/api/...\`)` with `X-Tenant-ID` via the helper
+- Client: relative `/api/proxy/...` only when the proxy pattern applies; prefer server actions for authenticated mutations
+- Do not add `tenantId.equals` on default admin list calls through the proxy
+- PATCH: include `id`, use merge-patch where the backend expects it
+
+## **DO**
+
+- ✅ Plan all touched layers in one pass before editing
+- ✅ Reuse existing tables/enums (`manual_payment_method_type`, etc.) when they fit
+- ✅ Keep service→batch payload fields aligned with batch request DTOs
+- ✅ Fix canonical schema syntax if a prior edit left a broken CREATE
+
+## **DON'T**
+
+- ❌ Assume hub/admin-only edits update satellites (different workflow)
+- ❌ Skip Liquibase when changing live DB shape
+- ❌ Invent admin `fetch` patterns that bypass [nextjs_api_routes.mdc](mdc:nextjs_api_routes.mdc)
+- ❌ Ship Java that uses `Optional.get()` even behind `isPresent()`
+
+## **Quick checklist**
+
+- [ ] Schema inspected; change vs no-change decided
+- [ ] Guidelines + migration + Liquibase if schema changes
+- [ ] Service DTO accessors + mapper ignores correct
+- [ ] Batch payload/email updated if notifications involved
+- [ ] Admin types + server actions follow nextjs_api_routes
+- [ ] Modernizer-safe Optional usage
+- [ ] Maven compile/package and admin typecheck as needed

@@ -1,0 +1,37 @@
+---
+description: Facility admin lists stay scoped to the Admin Home workspace tenant; look-and-feel edits must not drop tenantId.
+globs: src/app/admin/facilities/**,src/app/admin/facility-manual-payments/**
+alwaysApply: false
+---
+
+- **Admin Home workspace tenant is required on every facilities fetch**
+  - `/admin/facilities` and `/admin/facility-manual-payments` hide the blue top Tenant ID typeahead (`hasInlineTenantFilter` in [AdminTenantContext.tsx](mdc:src/app/admin/AdminTenantContext.tsx)). Operators select the tenant on **Admin Home**; scope still arrives as `?tenant=` / session.
+  - Client loaders use `useAdminTenantId()` and pass it into list, search, export, availability, and by-id server actions.
+  - Server pages that cannot call the hook read `?tenant=` from `searchParams` and pass that string.
+  - Never hardcode `NEXT_PUBLIC_TENANT_ID` or `getTenantId()` as the facilities list filter when an admin tenant is selected.
+
+- **Do not drop tenant scope during look-and-feel edits**
+  - CSS, copy, card layout, and image-upload UI changes must leave `tenantId: adminTenantId` (or the `tenantId` argument) on every call and in the React dependency array.
+  - Functions: `fetchFacilityListServer`, `fetchFacilityListWithSearchServer`, `exportFacilityBookingsServer`, `fetchFacilityAvailabilityServer`, `fetchFacilityBookingByIdServer`, `fetchFacilitySpaceByIdServer`, `patchFacilityBookingServer`, `fetchFacilityManualPaymentsServer`, `fetchFacilityManualPaymentByIdServer`, `updateFacilityManualPaymentStatusServer`, `markFacilityDepositReceivedServer`.
+
+```typescript
+// ✅ DO: pass the admin-bar tenant and depend on it
+const result = await fetchFacilityListWithSearchServer('facility-bookings', page, PAGE_SIZE, sort, {
+  fieldFilters,
+  tenantId: adminTenantId,
+});
+
+// ❌ DON'T: omit tenantId — the list then follows the session cookie, not ?tenant=
+const result = await fetchFacilityListWithSearchServer('facility-bookings', page, PAGE_SIZE, sort, {
+  fieldFilters,
+});
+```
+
+- **`__all__` vs a concrete tenant**
+  - A concrete `?tenant=` always wins over the session cookie (`appendAdminTenantFilter` + `X-Tenant-ID`).
+  - `__all__` (platform “all tenants”) means do not set `tenantId.equals`.
+
+- **References**
+  - [ApiServerActions.ts](mdc:src/app/admin/facilities/ApiServerActions.ts)
+  - [FacilitiesAdminClient.tsx](mdc:src/app/admin/facilities/FacilitiesAdminClient.tsx)
+  - [adminAccessServer.ts](mdc:src/app/admin/adminAccessServer.ts)

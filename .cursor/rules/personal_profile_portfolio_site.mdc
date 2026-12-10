@@ -1,0 +1,118 @@
+---
+description: How to build a personal profile or portfolio website (athlete, photographer, artist, musician, author, speaker, professional) from the adwiise database. Use when creating or changing a PERSONAL_PROFILE or HYBRID tenant site, its homepage sections, header links, or profile pages.
+globs: src/components/profile/**, src/app/**/page.tsx, src/lib/profileSite*.ts, src/types/profileSite.ts, src/components/TenantSettingsProvider.tsx
+alwaysApply: false
+---
+
+# Personal Profile / Portfolio Site Guideline
+
+A personal site is **one tenant about one person**. All content comes from the database through the backend API; the site never hard-codes a person's achievements, stats, photos or services. The same code serves every person: what appears is decided by the **profile type (pack)** and the **tenant_settings switches**.
+
+Schema source of truth: `adwiise-agent-database-repo/SQLS/Current_Sqls/adwiise_agent_Latest_Schema.sql` (section "Personal profile site tables"). Schema conventions: `database_schema_guidelines.mdc`.
+
+## 1. Pick the site shape
+
+| Decision | Where it lives | Values |
+|---|---|---|
+| Site type | `tenant_organization.site_type` (`site_type_catalog`) | `PERSONAL_PROFILE` (profile only) or `HYBRID` (profile plus events) |
+| Profile type (pack) | `public_profile.profile_pack_code` (`profile_pack`) | `ATHLETE`, `PHOTOGRAPHER`, `ARTIST`, `MUSICIAN`, `AUTHOR`, `SPEAKER`, `PROFESSIONAL`, a tenant's own pack, or null (general profile) |
+| Which sections show | `tenant_settings.show_profile_*_section` and `show_header_*` | Booleans; set by the pack preset, then editable per tenant |
+
+- There is exactly **one** `public_profile` row per tenant (`UNIQUE (tenant_id)`). Never create a second one.
+- Do not add a new site type for a new kind of person. Add a **profile_pack** row instead (Admin → Access catalogs → Profile types), the same way shop kinds are `retailer_type` packs under `RETAIL`.
+- If `public_profile.is_published` is false, the public site shows **no** profile content.
+
+## 2. Pack presets (what each kind of person shows)
+
+Saving a new profile type on the admin Personal Profile Site page applies `getProfilePackPresetSettings()` (`adwiise-agent-admin/src/lib/siteTypePresets.ts`). Hero and Contact are always on; every other profile section is on only if listed:
+
+| Pack | Homepage sections turned on |
+|---|---|
+| ATHLETE | Achievements, **Stats**, Affiliations (teams/clubs), Media (highlight videos) |
+| PHOTOGRAPHER | **Portfolio**, Projects (shoots), Services (packages), Achievements, Booking |
+| ARTIST | **Portfolio**, Projects, Achievements (exhibitions), Affiliations |
+| MUSICIAN | Media, Achievements, Affiliations (bands), Services, Booking |
+| AUTHOR | Writings, Media, Achievements, Affiliations |
+| SPEAKER | Media, Writings, Achievements, Services, Booking |
+| PROFESSIONAL / none / tenant pack | Keeps the PERSONAL_PROFILE site type preset (all profile sections on) |
+
+The site must **always read the switches**, never the pack, to decide what to render. The pack only seeds the switches; an admin may override any of them.
+
+## 3. Data model by section
+
+All tables are tenant scoped (`tenant_id`) and ordered by `display_order ASC`. `is_featured` means "show first / show on the homepage" when a section has limited room.
+
+| Section | Switch (`tenant_settings`) | Table | Fields to render |
+|---|---|---|---|
+| Hero / About | `show_public_profile_hero_section` | `public_profile` | `display_name`, `tagline`, `headline`, `bio_markdown`, `profile_image_url`, `cover_image_url`, `location`, `languages`, social URLs, `cv_document_url`, `booking_url` |
+| Stats (athlete) | `show_profile_stats_section` | `profile_stat` | `stat_value` (big), `stat_label`, `season_label`; optional `sports_category_id` → `sports_category.label` |
+| Portfolio (photographer/artist) | `show_profile_portfolio_section` | `gallery_album` where `is_featured = true AND is_public = true` | `cover_image_url`, `title`, `album_year`, `description`; photos are `event_media` rows with `album_id` |
+| Projects / case studies | `show_profile_projects_section` | `profile_project` | `title`, `role`, `client_name`, `project_date`, `summary`, `cover_image_url`, `outcome_metrics_json` (`[{label,value}]`), `project_url`, `gallery_album_id` (link to the photos) |
+| Achievements | `show_profile_achievements_section` | `profile_achievement` | `title`, `result_label` (badge: Gold, 1st, 10.21 s), `competition_name`, `location`, `achievement_date`, `issuer`, `image_url`, `url`; `achievement_category_id` → `achievement_category.label` (medal, title, record, cap). `category = 'SPEAKING'` rows belong in the talks strip, not the achievements list |
+| Affiliations | `show_profile_affiliations_section` | `profile_affiliation` | `organization_name`, `role` (position for athletes), `start_date`–`end_date` (null end = present), `logo_url` |
+| Writings | `show_profile_writings_section` | `profile_writing` | only `status = 'PUBLISHED'`; `ORIGINAL` opens on site, `EXTERNAL_LINK` opens `external_url` |
+| Media / talks / downloads | `show_profile_media_downloads_section` | `profile_media_asset` | `media_kind` VIDEO/PODCAST/PRESS → talks strip; DOCUMENT → downloads; `requires_email` gates the download behind the subscribe form (`profile_audience_contact`) |
+| Services | `show_profile_services_section` | `profile_service` | only `is_active`; `category` (TAX … CREATIVE, SPORTS), `price_from` + `price_unit` + `currency` (null price = "Contact for pricing"), `cta_url` falling back to `public_profile.booking_url` |
+| Family | `show_profile_family_section` | `profile_family_member` | `display_name`, `relationship`, `role_title`, `photo_url` |
+| Booking (appointment with the owner) | `show_profile_booking_section` | `public_profile` | `booking_url` (the owner's own Calendly / Cal.com / other page), `booking_provider` (null = detect from the URL), `booking_display_mode` (INLINE, POPUP, BUTTON). Section id `book`; returns null without `booking_url`. See section 7 |
+| Contact | `show_profile_contact_section` | `public_profile` | `contact_email`, `contact_form_enabled`, `booking_url`; form posts create `profile_audience_contact` (source CONTACT_FORM / SUBSCRIBE_FORM) |
+
+Header links follow `show_header_achievements`, `show_header_affiliations`, `show_header_projects`, `show_header_services`, `show_header_family`, `show_header_gallery`, `show_header_booking` (opens `/#book`) (null means the app default, OFF for the profile links).
+
+## 4. How the site reads the data
+
+- Client components fetch through same-origin proxies `src/pages/api/proxy/<resource>` built with `createProxyHandler`; the proxy injects the tenant. Never call the backend URL from the browser, never pass `tenantId.equals` from the client.
+- Public read proxies are **GET only**: `public-profiles`, `profile-writings`, `profile-achievements`, `profile-affiliations`, `profile-media-assets`, `profile-projects`, `profile-services`, `profile-family-members`, `profile-stats`, `gallery-albums`.
+- Helpers live in `src/lib/profileSiteClient.ts` (`fetchStatsClient`, `fetchFeaturedAlbumsClient`, `fetchProjectsClient`, …). Add a helper there for any new resource.
+- Switches come from `useTenantSettings()` (`showProfileStats`, `showProfilePortfolio`, …). Add a new switch to `TenantSettingsProvider` with default `false`.
+- Follow `homepage_deferred_loading_pattern.mdc`: fetch only the sections whose switch is on, after first paint, in one `Promise.all`.
+- Every section component returns `null` when it has no rows. An empty database must give an empty-but-clean page, never placeholders or sample people.
+- Images: `next/image` with `unoptimized` for S3 URLs, `object-cover` inside a fixed aspect box (see `image_containment_prevention_hero_images_cards.mdc`).
+- Dates: `formatProfileDate()`; never show raw ISO strings.
+
+## 5. Page layout order (homepage)
+
+`Hero → About → Stats → Portfolio → Writings → Projects → Services → Booking → Talks → Achievements → Affiliations → Family → Downloads → Contact` (`ProfileHomeSections.tsx`). When the Booking section is on, the hero's "Book a call" button scrolls to `#book` instead of leaving the site. A HYBRID site adds the events sections around it. Keep this order unless the design for a specific tenant says otherwise.
+
+Pack-specific emphasis (design guidance, still driven by data):
+- **Athlete**: Stats tiles directly under the hero; achievements show `result_label` as a badge; affiliations read as a team history timeline.
+- **Photographer / Artist**: Portfolio grid is the main content, large 4:3 covers; project cards link to their album; services read as packages with a booking button.
+- **Author / Speaker**: Writings and talks first; media kit downloads.
+
+## 6. Admin and roles
+
+- Content is entered in **adwiise-agent-admin → Personal Profile Site** (`/admin/profile-site`): profile type, profile fields, every collection above. Featured albums: Gallery → Albums → edit → "Featured in portfolio". Switches: Tenant Settings → profile section toggles.
+- `PROFILE_OWNER` access role (shared `access_role` id 11): the person the site is about. A user holding it (primary or extra role in `user_profile_access_role`) can open only `/admin/profile-site` for their own tenant. Admins of the tenant can do everything.
+- Profile types are managed in Admin → Access catalogs → Profile types (shared rows by a platform super admin; tenant rows per tenant).
+- `public_profile.owner_user_profile_id` points at the person's **PRODUCTION** `user_profile` row when one email has rows from several Clerk environments.
+
+## 7. Appointment booking with the site owner
+
+Each owner uses **their own Calendly** (or Cal.com, Google, Microsoft) account. The platform never hosts a calendar.
+
+Full guide with the owner's steps, the SQL and settings for each environment, every endpoint, and troubleshooting: `adwiise-agent-admin/documentation/personal_profile_site/appointment_booking_calendly.md`.
+
+- **Minimum setup** (admin → Personal Profile Site → Appointment booking): paste the booking page link, pick how it shows, keep "Show the Book an appointment section" on. A calendly.com or cal.com link sets `booking_provider` automatically.
+- **Site**: `src/components/profile/ProfileBookingSection.tsx`. CALENDLY: INLINE uses `Calendly.initInlineWidget`, POPUP uses `Calendly.initPopupWidget` (script `assets.calendly.com/assets/external/widget.js`, loaded `lazyOnload`); listens for `calendly.event_scheduled`. CAL_COM INLINE is an iframe with `?embed=true`. Anything else, and BUTTON mode, opens the link in a new tab. A service's own Book link is `profile_service.cta_url`.
+- **Optional capture** of bookings into the admin: the owner pastes a Calendly personal access token once ("Connect Calendly"). The service (`CalendlyBookingService`) validates it, stores it encrypted in `profile_booking_integration`, creates a webhook (`invitee.created`, `invitee.canceled`) to `POST /api/webhooks/calendly/{integrationId}` (public; HMAC `Calendly-Webhook-Signature` checked), and copies the next 60 days. Rows land in `profile_appointment` (unique per Calendly invitee URI), bookers in `profile_audience_contact` with source `BOOKING` and opt-in `PENDING`.
+- **Emails and safety net**: on a new booking, cancellation or reschedule the service asks batch-jobs `POST /api/batch-jobs/appointment-notification-email` to email the owner (`public_profile.contact_email`, else the tenant CONTACT address). Calendly keeps emailing the visitor. batch-jobs runs `AppointmentReconcileScheduler` at 03:00 (`batch.appointment-reconcile.schedule-cron`), which calls `POST /api/profile-booking-integrations/calendly/reconcile-all` to repair missed webhooks and mark ended appointments COMPLETED.
+- **Service config**: `PROFILE_BOOKING_WEBHOOK_BASE_URL` must be the public https base URL of adwiise-agent-service, or Calendly cannot deliver webhooks (the nightly copy still works). The token is encrypted with `PAYMENT_ENCRYPTION_KEY`.
+- **Admin rules**: all calls are server actions in `src/app/admin/profile-site/BookingApiServerActions.ts` (`fetchWithJwtRetry`, `X-Tenant-ID`, guarded by `assertCanEditProfileSite`), per `nextjs_api_routes.mdc`. The token is never returned by the API or shown again.
+
+## 8. Adding something new
+
+- New field on an existing section: add the column to the canonical schema `CREATE TABLE`, a dated `SQLS/migrations/*.sql` (`ADD COLUMN IF NOT EXISTS`), the service entity/DTO, the admin form field, and the site type + rendering. Run the migration on every environment before deploying the service.
+- New section: new `profile_*` table (per-table `_id_seq`, `tenant_id`, `display_order`, `is_featured`, `created_at`/`updated_at`), a `show_profile_<name>_section` switch, a proxy, a client helper, a section component, an admin collection, and an entry in `PROFILE_PACK_SECTIONS` for the packs that should turn it on.
+- New kind of person: add a `profile_pack` row; add a preset in `PROFILE_PACK_SECTIONS` only if it needs different sections.
+
+## Checklist for a new personal site
+
+- [ ] Organization `site_type` = `PERSONAL_PROFILE` (or `HYBRID`)
+- [ ] `public_profile` saved with `display_name`, images, bio, and the right **Profile type**; `is_published = true`
+- [ ] Pack preset applied; switches reviewed in Tenant Settings
+- [ ] Content entered for every switched-on section (empty sections hide themselves)
+- [ ] Photographer/artist: albums created, photos uploaded, covers set, chosen albums marked featured
+- [ ] Athlete: stats entered with season labels; achievements have results
+- [ ] Owner user given `PROFILE_OWNER` if they maintain their own content
+- [ ] Booking: the owner's booking link saved; if they want bookings in the admin, Calendly connected and a test booking seen under Appointments
+- [ ] Homepage checked on mobile and desktop; no section shows placeholder text

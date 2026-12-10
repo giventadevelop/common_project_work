@@ -1,0 +1,67 @@
+---
+description: Hub/public facility space card images — full-width contain, no L/R letterbox; Admin Home tenant for facilities console.
+globs: src/app/t/**/facilities/**,src/app/facilities/**,vendor/site-features/src/facility-rentals/**,src/app/admin/facilities/**
+alwaysApply: false
+---
+
+# Facility space card images + facilities tenant scope
+
+## **Space card thumbnail source**
+
+- Resolve with `spaceBrandingImageUrl` from `@adwiise/site-features/facility-rentals` (prefer `emailHeaderImageUrl`, else first gallery URL from `imageUrlsJson`).
+- Admin upload: Spaces tab → save space → Edit → **Space email / hero image** ([FacilitiesAdminClient.tsx](mdc:src/app/admin/facilities/FacilitiesAdminClient.tsx)).
+- Recommended upload size: **2700×600** (9:2). Facility page banner (tenant `facilityRentalsHeroImageUrl`) is a separate asset.
+
+## **Hub CSS containment (no left/right padding)**
+
+Follow [image_containment_prevention_hero_images_cards.mdc](mdc:.cursor/rules/image_containment_prevention_hero_images_cards.mdc) and [image_containment_prevention.mdc](mdc:.cursor/rules/image_containment_prevention.mdc):
+
+```css
+/* ✅ DO — [hub-facility-theme.css](mdc:src/app/t/[tenantId]/facilities/hub-facility-theme.css) */
+.hub-facility-rentals .sf-fr-space-img {
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+  object-position: bottom center;
+  background: transparent;
+  /* Optional: ~25% shorter band, full width, bottom-weighted */
+  object-view-box: inset(25% 0 0 0);
+}
+
+/* ❌ DON'T — forces side letterbox bars with contain */
+aspect-ratio: 16 / 9;
+object-fit: contain;
+
+/* ❌ DON'T — full-frame crop on all sides when a fixed short box is used */
+height: 9.8rem;
+object-fit: cover;
+```
+
+- Tradeoff: at **full width**, making the band shorter without side gaps requires trimming vertical content (`object-view-box` or equivalent). Pure `object-contain` + shorter fixed height brings L/R padding back.
+- Override vendor `.sf-fr-space-img` mobile square (`4.25rem`) under `.hub-facility-rentals`.
+
+## **Admin thumbnail preview**
+
+- Show preview from `spaceForm.emailHeaderImageUrl` or `editingSpace.emailHeaderImageUrl`.
+- Use `referrerPolicy="no-referrer"` on S3 `<img>` previews.
+- On Edit, refresh by id via `fetchFacilitySpaceByIdServer` when list rows omit the URL.
+- After upload + `reloadActiveTab`, re-apply the returned URL onto the form so the preview does not disappear.
+
+## **Tenant selection**
+
+- Facilities console **hides** the layout blue Tenant ID typeahead (`hasInlineTenantFilter` includes `/facilities` and `/facility-manual-payments` in [AdminTenantContext.tsx](mdc:src/app/admin/AdminTenantContext.tsx)).
+- Operators pick the tenant on **Admin Home**; scope still flows through `?tenant=` / `useAdminTenantId()`.
+- Keep passing `tenantId: adminTenantId` on every facilities fetch ([facilities_admin_tenant_scope.mdc](mdc:.cursor/rules/facilities_admin_tenant_scope.mdc)).
+
+## **Help Chat knowledge inject**
+
+After editing operator copy or this UI:
+
+```bash
+node scripts/check-admin-help-coverage.mjs
+npm run help:guides -- --only facility-rentals --force
+npm run help:guides -- --only facility-rentals--facility-manual-payments --force
+npm run test:admin-help
+```
+
+Sources: [FACILITIES_RENTALS_OPERATOR.help.md](mdc:src/app/admin/facilities/help/FACILITIES_RENTALS_OPERATOR.help.md), [help/README.md](mdc:src/app/admin/facilities/help/README.md).
