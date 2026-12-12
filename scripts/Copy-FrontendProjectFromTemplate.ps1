@@ -203,8 +203,12 @@ function Update-TemplateEnvFile {
         $content = Set-EnvKey $content 'NEXT_PUBLIC_APP_URL' $NewHost.HttpsWww
         $content = Set-EnvKey $content 'AMPLIFY_NEXT_PUBLIC_APP_URL' $NewHost.HttpsWww
         $content = Set-EnvKey $content 'NEXT_PUBLIC_CLERK_DOMAIN' $NewHost.Www
+        # Production Amplify build is a Clerk satellite; local .env.local stays IS_SATELLITE=false.
+        $content = Set-EnvKey $content 'NEXT_PUBLIC_CLERK_IS_SATELLITE' 'true'
+        $content = Set-EnvKey $content 'AMPLIFY_NEXT_PUBLIC_CLERK_IS_SATELLITE' 'true'
         $changes.Add("NEXT_PUBLIC_APP_URL=$($NewHost.HttpsWww)")
         $changes.Add("NEXT_PUBLIC_CLERK_DOMAIN=$($NewHost.Www)")
+        $changes.Add('NEXT_PUBLIC_CLERK_IS_SATELLITE=true')
         # .env.production is what Amplify builds. A copied local API URL cannot reach the VPC database.
         foreach ($apiKey in @('NEXT_PUBLIC_API_BASE_URL', 'AMPLIFY_NEXT_PUBLIC_API_BASE_URL')) {
             $current = ''

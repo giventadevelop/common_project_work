@@ -1,0 +1,76 @@
+---
+description: Email header, footer HTML generator, and upload — including the logo, the 250px header PNG, and the footer HTML.
+globs: public/images/**/email_footer.html, public/images/**/email_header.png, public/images/logos/**, src/components/**/Footer*.tsx, src/components/advisor/**/*.tsx
+alwaysApply: false
+---
+
+# Email header, footer HTML generator, and upload
+
+## **When to use**
+
+Use this rule when the user asks to create the email header image, the email footer HTML, or to upload the logo, the header, or the footer. Do the whole pass: header PNG, footer HTML, then upload the logo, the header PNG, and the footer HTML.
+
+## **Files to write**
+
+- Header: `public/images/<tenant_slug>_email/email_header.png`
+- Footer: `public/images/<tenant_slug>_email/email_footer.html`
+- Logo file for this tenant: [renji_manalel_financial.jpg](mdc:public/images/logos/renji_manalel_financial.jpg)
+- This tenant: [email_header.png](mdc:public/images/renji_manalel_financial_email/email_header.png) and [email_footer.html](mdc:public/images/renji_manalel_financial_email/email_footer.html)
+
+Stored `logoImageUrl`, `emailHeaderImageUrl`, and `emailFooterHtmlUrl` must be S3 URLs from the admin upload. Never write a local disk path into tenant settings.
+
+## **1. Header PNG (250px tall)**
+
+Compose a real image from the logo file and the live hero copy. Do not use a generative image model. Text and the logo must stay exact.
+
+- **Size:** 1200 × 250 pixels, PNG.
+- **Left:** the tenant logo lockup, vertically centered. This tenant’s file is [renji_manalel_financial.jpg](mdc:public/images/logos/renji_manalel_financial.jpg) (RM mark, name, “Private Wealth Planning”).
+- **Right:** the copy on the right of the live hero in [AdvisorHomePage.tsx](mdc:src/components/advisor/AdvisorHomePage.tsx) and [content.ts](mdc:src/components/advisor/content.ts): eyebrow, title, description, trust line.
+- **Background:** sample the logo’s corner pixel and paint the canvas that color so the logo has no visible box. This logo is `rgb(14, 32, 70)`.
+- **Type:** Georgia for the title, Arial for the rest. Gold `#c9a65d` for the eyebrow, the emphasized title word (`Defining`), the trust line, a thin divider, and a 4px bar along the bottom. White title, muted body.
+- **Title treatment:** “Financial Guidance for Life’s” on one line; “Defining” in gold italic, then “Moments”.
+- **Trust line:** Trusted Advice · Long-Term Focus · Personal Attention.
+
+```powershell
+# Compose with System.Drawing (sharp SVG text is unreliable on Windows).
+# Canvas 1200x250, Clear() to the logo navy, DrawImage the logo on the left,
+# DrawString the hero lines to the right of a gold divider, Save as PNG.
+```
+
+## **2. Footer HTML**
+
+Match the footer the public site actually renders. For this tenant that is [Footer.tsx](mdc:src/components/advisor/ui/Footer.tsx), midnight `#0b192b` and gold `#c9a65d`. Do not copy [the KCNJ leftover](mdc:public/images/event_1/mosc_email/email_footer.html) or change [siteFooterEmailHtml.ts](mdc:src/lib/newsletter/siteFooterEmailHtml.ts).
+
+- Table layout (`role="presentation"`, nested tables) and inline CSS only.
+- Outer table `width="100%"` and `style="width:100%;..."`. Do not use `max-width:600px;margin:0 auto`.
+- Absolute `https://` links. This site is `https://www.renjimanalelfinancial.com`.
+- Arial/Helvetica for body text. `{{LOGO_URL}}` is replaced at send time with `tenant_settings.logoImageUrl`.
+- Core quick links only: Home, About Me, Services, My Approach, Insights, Contact.
+- Contact that is real: phone `973-525-0038`, email `renjimanalel@yahoo.com`, hours “By appointment”, Schedule a Consultation.
+- One real disclosure, copyright, legal links (Privacy, Terms, Disclosures, Contact), and the Giventa / Adwiise credit.
+- Omit placeholder copy (`[Office address]`, bracketed regulatory lines) and social links whose href is `#`.
+
+## **3. Upload the logo, the header, and the footer**
+
+Admin → Tenant Management → Settings → Edit → Customization for the saved tenant row (`renji_manalel_financial_servic_15`). Upload each file. Do not paste a repo path.
+
+1. **Logo.** Upload [renji_manalel_financial.jpg](mdc:public/images/logos/renji_manalel_financial.jpg) so `logoImageUrl` becomes its S3 URL. The footer’s `{{LOGO_URL}}` uses this same URL when a message is sent.
+2. **Header.** Upload `email_header.png` as its own file so `emailHeaderImageUrl` is that PNG’s S3 URL. Do not reuse the logo URL.
+3. **Footer.** Upload `email_footer.html` so `emailFooterHtmlUrl` is set.
+4. Open the saved logo, header, and footer URLs.
+5. Restart **adwiise-agent-batch-jobs** (or wait for `tenantFooterHtmlCache` to expire) before a test email. Batch jobs download the footer from S3 and substitute `{{LOGO_URL}}`.
+
+## **DO**
+
+- ✅ Produce the 1200×250 header and the full-width footer, then upload the logo, the header PNG, and the footer HTML
+- ✅ Take colors, links, and contact from the live advisor hero and footer
+- ✅ Keep `{{LOGO_URL}}` in the footer so the sent message uses the uploaded logo
+
+## **DON'T**
+
+- ❌ Do not generate the header with an image model
+- ❌ Do not store local paths in `logoImageUrl`, `emailHeaderImageUrl`, or `emailFooterHtmlUrl`
+- ❌ Do not point `emailHeaderImageUrl` at the logo file
+- ❌ Do not skip the logo upload
+- ❌ Do not reintroduce a generic dark “Add site footer” generator
+- ❌ Do not tell admins that batch jobs read the repo file without an S3 upload
