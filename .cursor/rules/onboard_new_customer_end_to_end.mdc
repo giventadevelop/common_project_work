@@ -1,0 +1,255 @@
+---
+description: ONE trigger to onboard a new customer end to end — minimal intake (name, address, contact email, phone, satellite domain, images), then tenant ID, organization, tenant_settings, email rows, satellite_domain, admins, site copy from template, logo, Open Graph, email header/footer + upload, GitHub repo, satellite infra, verification. Runs step after step and stops only for missing input, conflicts, the single go-ahead, and true human gates.
+globs: documentation/tenant_onboarding/packs/**/onboarding_run.md
+alwaysApply: false
+---
+
+# Onboard a new customer — end to end (master flow)
+
+Use this rule when the user says **"onboard a new customer"**, **"new customer end to end"**, **"run the onboarding flow"**, or gives an organization name + domain and asks to set everything up. It is an **orchestrator**: it decides the order, carries values from one step to the next, and calls the existing rules for the mechanics. Do not copy their content here; when a step says *follow X*, open X and do it.
+
+| Step | Mechanics live in |
+|---|---|
+| Tenant data, email sender, Amplify branch, human gates | [onboarding_new_customer_satellite_tenant.mdc](mdc:.cursor/rules/onboarding_new_customer_satellite_tenant.mdc) |
+| Local site copy from a template | [Copy_FrontendProjectFrom_Template.mdc](mdc:.cursor/rules/Copy_FrontendProjectFrom_Template.mdc) (canonical copy in `F:\project_workspace\common_project_work\.cursor\rules`) |
+| Email header PNG, footer HTML, uploads | [email_header_footer_html_generator_and_upload.mdc](mdc:.cursor/rules/email_header_footer_html_generator_and_upload.mdc) |
+| GitHub repo | [git_new_project_setup.mdc](mdc:.cursor/rules/git_new_project_setup.mdc) |
+| Route 53, Amplify, Clerk, env, CORS, verify | [satellite_domain_new_site_configuration_and_deployment.mdc](mdc:.cursor/rules/satellite_domain_new_site_configuration_and_deployment.mdc) |
+| SES From address | [ses_register_email_identity.mdc](mdc:.cursor/rules/ses_register_email_identity.mdc) |
+| Third-party registrar | [third_party_registrar_dns_handoff.mdc](mdc:.cursor/rules/third_party_registrar_dns_handoff.mdc) |
+
+Helper scripts (tracked) — `documentation/tenant_onboarding/scripts/`:
+
+| Script | Does |
+|---|---|
+| `New-TenantOnboardingSql.ps1` | Writes ONE idempotent SQL file: organization, tenant_settings with site-type preset flags, CONTACT/INFO/NOREPLY email rows, satellite_domain, admins cloned from the admin source tenant, verification counts. Mirrors the hub approve transaction. |
+| `Invoke-TenantSql.ps1` | Runs a SQL file or query on `-Target Local\|Dev\|Prod` (docker exec locally; `docker run postgres:16` with dev creds from `mosc-temp\.env.local` or the prod secret). Never prints passwords. |
+| `Copy-FrontendProjectFromTemplate.ps1` | The site copy (see the copy rule). |
+| `New-TenantWordmarkLogo.ps1` | Placeholder text logo (monogram + name + tagline) when the customer sent no logo. |
+| `New-TenantIconSet.ps1` | From the logo: `favicon.ico` (16/32/48), app icons (512, 180), the `public/` favicon set, and the 1200 × 630 Open Graph image. |
+| `New-EmailHeaderImage.ps1` | 1200 × 250 header PNG: logo left, hero copy right, background sampled from the logo. |
+| `Publish-TenantBrandAssets.ps1` | Uploads logo, header PNG, footer HTML and hero images through `/api/tenant-settings/upload/*` (no admin UI, no PATCH), and writes a SQL file that copies the URLs to the other environments. |
+
+---
+
+## How to behave
+
+- **Run straight through.** After the go-ahead in Step 2, do every step in order without asking "shall I continue?".
+- **Ask only when:**
+  1. a required intake field is missing (ask for all missing fields in ONE message),
+  2. pre-flight finds a conflict (name, tenant ID, hostname, satellite key or org domain already used),
+  3. the single go-ahead in Step 2,
+  4. a human gate: Route 53 domain purchase, Clerk Dashboard **Verify configuration**, registrar CNAMEs from a third party, Google OAuth console,
+  5. a step fails and the fix needs a choice.
+  Use `AskQuestion` for choices, chat for free text. Never invent a value the customer has to give (address, phone, domain).
+- **Keep a run log** at `documentation/tenant_onboarding/packs/<tenant_id>/onboarding_run.md` (format at the end). Update it after every step. If the log exists when the flow starts, **resume** from the first step not marked done; do not redo finished steps.
+- **Never print secrets** (JWT passwords, DB passwords, Clerk/Stripe keys). Never commit `.env*` or the pack folder's images.
+- On PowerShell use one command per line (no `&&`).
+
+---
+
+## Step 1 — Intake (one round)
+
+Collect from the user's message first; ask only for what is missing.
+
+| # | Field | Required | Default / rule |
+|---|---|---|---|
+| 1 | Organization name | ✅ | legal/display name → `organization_name`; short display name optional |
+| 2 | Mailing address (street, city, state, ZIP, country) | ✅ | country `United States` |
+| 3 | Contact email | ✅ | reply-to + copy-to on all three email rows |
+| 4 | Contact phone | ✅ | keep as given, E.164 preferred |
+| 5 | Satellite domain | ✅ | e.g. `www.example.org`; always the `www.` host. This is the site we build. |
+| 6 | Images folder (logo, hero photos) | optional | if no logo → placeholder from `New-TenantWordmarkLogo.ps1` (flag it in the report) |
+| 7 | Contact person name | optional | `Pending` |
+| 8 | Site type | optional | `EVENT_ORG`. Others: `CHURCH_ORG`, `SCHOOL`, `SPORTS_TEAM`, `MUSIC_BAND`, `PERSONAL_PROFILE`, `HYBRID` |
+| 9 | Organization's existing website | optional | documentation only — never the satellite (see the onboarding rule) |
+| 10 | Tagline / one-line description | optional | used for hero copy, header PNG, Open Graph; derive a plain one from the name + city if missing |
+| 11 | Brand colors | optional | sample from the logo; else `#3B82F6` / `#1E40AF` |
+| 12 | Domain ownership | ✅ (ask if not said) | Route 53 register / customer keeps registrar / already in our account |
+| 13 | Template site | optional | `EVENT_ORG`, `CHURCH_ORG`, `SPORTS_TEAM`, `MUSIC_BAND`, `HYBRID` → `F:\project_workspace\kcnj-temp`; `SCHOOL` → `bst-school-demo`; `PERSONAL_PROFILE` → `renjimanalelfinancial` |
+| 14 | Environments | optional | Local → Dev → Prod |
+| 15 | Stripe at launch | optional | no |
+
+Put the customer's images in `documentation/tenant_onboarding/packs/<tenant_id>/images/` using the pack layout (`logo/`, `hero/default/`, `hero/rotation/`) — see `packs/_template/ASSETS.md`. Those image files are gitignored.
+
+## Step 2 — Derive, pre-flight, confirm once
+
+Scripts dir: `$s = 'F:\project_workspace\application-deployments\documentation\tenant_onboarding\scripts'`.
+
+1. **Tenant ID** `<prefix>_<seq>`: prefix = short snake_case of the name (≤ 30 chars, meaningful words, e.g. `ikcc_knanaya_ny`); seq = max numeric suffix across **all target environments** + 1:
+   ```powershell
+   & "$s\Invoke-TenantSql.ps1" -Target Prod -Tuples -Query "select max((regexp_match(tenant_id,'_(\d+)$'))[1]::int) from tenant_settings"
+   ```
+   (repeat for Local and Dev, take the highest).
+2. **Satellite key** = apex label of the satellite host (`www.acme-events.org` → `acme-events`). **Folder / repo name** = the satellite key unless the user named one.
+3. **Pre-flight** on every target environment — all must return 0 rows:
+   ```sql
+   select 'org' k, id::text from tenant_organization where lower(btrim(organization_name)) = lower('<name>')
+   union all select 'tenant', tenant_id from tenant_settings where tenant_id = '<tenant_id>'
+   union all select 'host', hostname from satellite_domain where hostname = '<www host>' or satellite_key = '<key>'
+   union all select 'org_domain', domain from tenant_organization where domain = '<org website domain>';
+   ```
+   Also check `F:\project_workspace\<folder>` does not exist and `gh repo view giventadevelop/<folder>` fails. Any hit → stop and ask (reuse, rename, or abort). An existing organization with the same name usually means a second website for the same org: ask before reusing it.
+4. **Confirm once.** Show one summary: inputs, tenant ID, satellite key, folder, template, environments, sender `notifications-client-temp@giventa.com`, and the list of what will happen (Steps 3–9). Ask a single yes/no. **That yes covers** DB writes on the listed environments, the local folder, GitHub repo creation + push, and asset uploads. It does **not** cover buying a domain or the Clerk Verify click (Step 10 asks for those).
+
+Create the run log now.
+
+## Step 3 — Tenant data (all environments)
+
+```powershell
+$pack = "F:\project_workspace\application-deployments\documentation\tenant_onboarding\packs\<tenant_id>"
+& "$s\New-TenantOnboardingSql.ps1" -TenantId <tenant_id> -OrganizationName '<name>' -Hostname <www host> `
+  -ContactEmail <email> -ContactPhone '<phone>' -ContactPersonName '<person>' `
+  -AddressLine1 '<street>' -City '<city>' -StateProvince <st> -ZipCode <zip> -Country 'United States' `
+  -SiteType <SITE_TYPE> -Description '<tagline>' -OrganizationWebsite '<org site or empty>' `
+  -PrimaryColor '<hex>' -SecondaryColor '<hex>' -OutFile "$pack\onboard_<tenant_id>.sql"
+& "$s\Invoke-TenantSql.ps1" -Target Local -SqlFile "$pack\onboard_<tenant_id>.sql"
+& "$s\Invoke-TenantSql.ps1" -Target Dev  -SqlFile "$pack\onboard_<tenant_id>.sql"
+& "$s\Invoke-TenantSql.ps1" -Target Prod -SqlFile "$pack\onboard_<tenant_id>.sql"
+```
+
+- Gate per environment: the verification block must show org 1, settings 1, emails 3, satellite_domain 1, admins ≥ 1. Stop on any 0. Do not go to the next environment until the current one passes.
+- Admins are cloned from `mosc_malankara_orthodox_2` (service default `onboarding.admin-source-tenant-id`) **inside each environment** — Clerk user IDs differ between Local/Dev and Prod, so never copy `user_profile` rows across environments. If admins = 0, rerun with `-AdminSourceTenantId giventa_inc_3`.
+- Do not use the tenant-settings PATCH API for these rows (stale-cache `tenantidexists`). SQL only.
+- If preset flags look wrong, compare `$Presets` in the script with `adwiise-agent-admin/src/lib/siteTypePresets.ts` (source of truth) and fix the script.
+- SES: `notifications-client-temp@giventa.com` is already a verified identity in us-east-2; run the read-only check in the SES rule once and record the result. Do not register the customer's own address unless asked.
+
+## Step 4 — Site copy from the template
+
+Follow **Copy_FrontendProjectFrom_Template.mdc** with `-NewDomain <www host> -NewTenantId <tenant_id>` (and `-LocalPort` 3003 unless taken). Then `npm install`. **Do not create the GitHub repo yet** — the master flow does it in Step 8 so the first commit already carries the new branding (this replaces the copy rule's "GitHub immediately" step).
+
+## Step 5 — De-template the copy
+
+The copied site still names the template customer. In the new folder:
+
+1. Collect the template's identifiers: its org name(s), short name/acronym, domain(s), phone, emails, street address, social URLs (read them from the template's footer/contact/about components and its `.env.production`).
+2. `rg -n -i "<each identifier>" src public/*.html public/*.txt next.config.* package.json` — list hits, then replace with the new customer's values. Keep code identifiers (component names, CSS classes) unless they show on the page.
+3. `package.json` `name` → folder name. `public/ads.txt` → remove unless the customer has AdSense.
+4. Site type: homepage branching reads `tenant_settings.site_type` from the API — do not hardcode it.
+5. Re-run the search; record leftovers you deliberately kept in the run log.
+
+## Step 6 — Logo, favicon, Open Graph image, hero
+
+1. **Logo**: customer file from `pack\images\logo\` → copy to `public/images/logos/<tenant_slug>_logo.<ext>`. No file → `New-TenantWordmarkLogo.ps1 -Name '<name>' -Tagline '<city, state or tagline>' -PrimaryColor ... -AccentColor ... -OutFile <repo>\public\images\logos\<tenant_slug>_logo.png` and mark "placeholder logo" in the report.
+2. Point every header/footer/auth logo reference that showed the template logo at the new file (grep the template logo filename).
+3. **Favicon + Open Graph image** (right after the logo exists, always):
+   ```powershell
+   & "$s\New-TenantIconSet.ps1" -LogoPath <repo>\public\images\logos\<tenant_slug>_logo.<ext> -RepoDir <repo> -Slug <tenant_slug> `
+     -Tagline '<tagline>' -AccentColor '<brand accent>'   # add -IconSourcePath <square mark> when the customer sent one
+   ```
+   It writes `src/app/favicon.ico` (16/32/48), `src/app/icon.png` (512), `src/app/apple-icon.png` (180), the `public/` favicon set (`favicon.ico`, `favicon.png`, `favicon-16x16.png`, `favicon-32x32.png`, `apple-touch-icon.png`) and `public/images/og/<tenant_slug>_og.png` (1200 × 630). If it prints **CHECK FAVICON** (wide logo, left square used), open `public/favicon-32x32.png`; if the mark does not read, rerun with `-IconSourcePath`. Delete any other template icon files the layout still references (e.g. `public/images/<template>/...icon...`).
+4. **Hero**: copy hero photos into the site's default hero path (match the template, e.g. `public/images/default_placeholder_hero_image.jpeg`); write the hero headline/subtitle from the intake tagline when the homepage hardcodes template copy.
+5. **Metadata** in the root `layout.tsx`: `metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || 'https://<www host>')`, `title`, `description`, `icons` → the favicon files above (`/favicon.ico`, `/favicon-32x32.png`, `/favicon-16x16.png`, apple `/apple-touch-icon.png`), `openGraph.images` and `twitter.images` → `/images/og/<tenant_slug>_og.png` with `width: 1200, height: 630` and an `alt` naming the organization. Remove the template's OG constant (e.g. `KCNJ_OG_IMAGE`). WhatsApp/Facebook/LinkedIn previews then show the new image.
+6. `npm run build` must pass before Step 8. Fix only what this flow changed.
+
+## Step 7 — Email header + footer, then upload
+
+1. Follow **email_header_footer_html_generator_and_upload.mdc**, replacing its Renji examples with this tenant's values:
+   - Header: `& "$s\New-EmailHeaderImage.ps1" -LogoPath <repo logo> -Eyebrow '<short line>' -Title '<hero title>' -AccentWord '<emphasis>' -Body '<one sentence>' -TrustLine 'A · B · C' -AccentColor '<brand accent>' -OutFile <repo>\public\images\<tenant_slug>_email\email_header.png`. Open the PNG and check it before uploading.
+   - Footer: `<repo>\public\images\<tenant_slug>_email\email_footer.html` built from the footer the new homepage renders (after Step 5), table layout, inline CSS, `https://<www host>` links, real contact only, `{{LOGO_URL}}` kept.
+2. Upload once against **Prod** (S3 URLs are public), then copy URLs everywhere:
+   ```powershell
+   & "$s\Publish-TenantBrandAssets.ps1" -Target Prod -EnvFile F:\project_workspace\kcnj-prod\.env.production -TenantId <tenant_id> `
+     -LogoPath <logo> -HeaderPath <header.png> -FooterPath <email_footer.html> -HeroPaths <hero1>,<hero2> `
+     -CopySqlOut "$pack\brand_urls_<tenant_id>.sql"
+   & "$s\Invoke-TenantSql.ps1" -Target Prod  -SqlFile "$pack\brand_urls_<tenant_id>.sql"   # hero list + org/satellite logo
+   & "$s\Invoke-TenantSql.ps1" -Target Dev   -SqlFile "$pack\brand_urls_<tenant_id>.sql"
+   & "$s\Invoke-TenantSql.ps1" -Target Local -SqlFile "$pack\brand_urls_<tenant_id>.sql"
+   ```
+   If Prod is not a target, upload against the first target instead (`-Target Local` with a satellite `.env.local`; the local API must be running on 8080).
+3. Open the three stored URLs (HTTP 200). Header URL must differ from the logo URL.
+
+## Step 8 — GitHub repo
+
+Follow **git_new_project_setup.mdc** on the new folder: secret-safe first commit (never `.env*`), `gh repo create giventadevelop/<folder> --private --source=. --remote=origin --push`. Then create and push the production branch Amplify deploys from:
+
+```powershell
+git checkout -b release/v1.0.0
+git push -u origin release/v1.0.0
+git checkout main
+```
+
+Record the repo URL, then store it on the tenant (idempotent re-run of the same generator with two extra parameters):
+
+```powershell
+& "$s\New-TenantOnboardingSql.ps1" <same args as Step 3> -RepositoryUrl https://github.com/giventadevelop/<folder> `
+  -RepositoryProjectFolder <folder> -OutFile "$pack\onboard_<tenant_id>.sql"
+# run on each target environment again — inserts are skipped, only repository_url/folder update
+```
+
+## Step 9 — Local smoke test
+
+`npm run dev` on the chosen port with `.env.local` in local/primary Clerk mode (copy rule, **Local Clerk values**). Check: homepage loads with the new name, logo and hero; `/api/proxy/tenant-settings` returns the new tenant; no template org name on Home, About, Contact, footer. Stop the dev server you started.
+
+## Step 10 — Satellite infra (Phases 1–8)
+
+Follow **satellite_domain_new_site_configuration_and_deployment.mdc** for `<www host>` with repo `giventadevelop/<folder>` and branch `release/v1.0.0`:
+
+- Phase 0 is already green (Step 3). Phase 5 (satellite_domain row) is already done by the SQL — verify it, do not insert another.
+- Phase 1 by domain ownership: **Route 53 register** → ask "Buy <apex> in Route 53 now?" (it charges the AWS account) and wait; **customer keeps registrar** → follow the DNS-handoff rule and give the customer the exact records, then continue when they confirm; **already in our account** → skip to Phase 2.
+- Phase 2–3: Amplify **Web Compute**, `New-SatelliteAmplifyApp.ps1 -BranchName release/v1.0.0`, stage PRODUCTION, custom domain apex + www → `release/v1.0.0`.
+- Phase 4: Clerk satellite via `Add-ClerkSatelliteDomainApi.ps1` + `clerk.www` CNAME, then **stop and ask the user to click Clerk Dashboard → Satellites → Verify configuration** and confirm DNS Verified.
+- Phase 6: Amplify env from the new `.env.production` (API `https://api.adwiiseagent.ai`, production JWT login copied from kcnj-prod, never localhost), backend `ALLOWED_DOMAINS` / CORS + ECS redeploy, then a `RELEASE` job.
+- Phase 8: HTTPS, sign-in handshake, `/api/proxy/*` 200 on the live host.
+
+While waiting on a human gate, finish any other step that does not depend on it, then report what is pending.
+
+## Step 11 — Final verification and report
+
+Re-run the Step 3 verification query on every environment, plus:
+
+```sql
+select tenant_id, site_type, logo_image_url is not null logo, email_header_image_url is not null header,
+       email_footer_html_url is not null footer, repository_url from tenant_settings where tenant_id = '<tenant_id>';
+```
+
+Reply to the user:
+
+```text
+Onboarding for <name> is done up to <last step>.
+Tenant <tenant_id> · satellite https://<www host> · repo https://github.com/giventadevelop/<folder>
+Created on: Local ✓ Dev ✓ Prod ✓ (org, settings, 3 email rows, satellite domain, N admins)
+Branding: logo <customer|placeholder>, favicon set, Open Graph image, email header + footer uploaded (URLs in the run log)
+Waiting on you: <human gates still open, or "nothing">
+Follow-ups: <placeholder logo / favicon / leftovers from Step 5 / Stripe>
+```
+
+---
+
+## Run log format — `packs/<tenant_id>/onboarding_run.md`
+
+```markdown
+# Onboarding run — <name> (<tenant_id>)
+Started <date> · satellite <www host> · template <folder> · envs Local, Dev, Prod
+
+## Inputs
+(name, address, email, phone, contact person, site type, colors, tagline, domain ownership, images folder)
+
+## Steps
+- [x] 1 Intake
+- [x] 2 Pre-flight + go-ahead (<date>)
+- [ ] 3 Tenant data — Local ✓ Dev ✓ Prod ☐
+- [ ] 4 Site copy → F:\project_workspace\<folder>
+- [ ] 5 De-template (leftovers: …)
+- [ ] 6 Logo / favicon set / OG image / hero / metadata
+- [ ] 7 Email header + footer uploaded (logo URL, header URL, footer URL)
+- [ ] 8 GitHub repo + release/v1.0.0 (URL)
+- [ ] 9 Local smoke test
+- [ ] 10 Infra — P1 ☐ P2 ☐ P3 ☐ P4 (Clerk Verify by user) ☐ P6 ☐ P8 ☐
+- [ ] 11 Final report
+
+## Notes / decisions
+```
+
+The run log holds customer contact details: it stays in the pack folder; do not paste it into commits of other repos.
+
+## DON'T
+
+- ❌ Ask for confirmation between steps after the Step 2 go-ahead
+- ❌ Create a second organization, settings row, email row or satellite_domain row for the same tenant (the SQL is idempotent — re-run it instead)
+- ❌ Copy `user_profile` rows across environments
+- ❌ Use the organization's existing website as the satellite host
+- ❌ Generate the email header or logo with an image model (names must be exact)
+- ❌ Store repo-relative paths in `logo_image_url`, `email_header_image_url`, `email_footer_html_url`
+- ❌ Point the live Amplify domain at `main`
+- ❌ Buy a domain or mark Clerk verified without the user
