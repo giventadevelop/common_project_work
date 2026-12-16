@@ -1,0 +1,123 @@
+---
+description: Admin list-page search must match multiple identifying fields (name, tenant ID, domain, email)—not name-only; debounce + server action with /search or parallel-criteria fallback
+globs: src/app/admin/**/*List*.tsx, src/app/admin/**/*Client*.tsx, src/app/admin/**/organizationSelectServerActions.ts, src/app/admin/**/ApiServerActions.ts, src/app/admin/tenant-management/**/*.tsx
+alwaysApply: false
+---
+
+# Admin List Multi-Field Search
+
+Use this pattern for **admin listing pages** whose search box filters the **table/grid results** (not a suggestion combobox). Example: Tenant Organizations at `/admin/tenant-management/organizations`.
+
+For **typeahead / combobox** suggestion UIs (pickers that commit an ID), see [typeahead_search_combobox.mdc](mdc:.cursor/rules/typeahead_search_combobox.mdc).
+
+## Problem Solved
+
+- Placeholders often claim “name, tenant ID, or domain…” while the client only sends `organizationName.contains` (or a single name field).
+- Users search by **website Tenant ID** (e.g. `md_strikers_10`), **domain**, or **email** and get “No … found” even though the row exists.
+- Direct proxy fetches from client components skip JWT/server helpers and cannot OR multiple criteria cleanly.
+
+## Core Rule
+
+**List search is multi-field.** Match every reasonable identifier the user might type:
+
+| Entity | Fields to match (examples) |
+|--------|----------------------------|
+| Tenant organization | `organizationName`, website `tenantId`s, `domain`, `contactEmail`, city |
+| Tenant settings | `tenantId`, org name, email, phone, address (`searchContains` / field dropdown) |
+| Users / contacts | name, email, `userId` |
+| Events / media / catalogs | title/name **and** id / slug / code when users know them |
+
+Never ship a list search that only hits the display name when IDs or domains are first-class columns on the same page.
+
+## Required Architecture
+
+1. **Server action** — Client list components call a server action (e.g. `fetchTenantOrganizationListPageServer`). Do **not** filter the list with client `fetch('/api/proxy/...?name.contains=')` alone when multi-field match is required.
+2. **Empty query** — Use the normal paginated criteria list (`page` / `size` / sort / status filters).
+3. **Non-empty query** — Prefer a dedicated multi-field backend endpoint when available (e.g. `GET /api/tenant-organizations/search?q=`).
+4. **Fallback when `/search` fails** — On **any** non-OK response (404 not deployed, 400 schema mismatch, 5xx) **or** network error, fall back to **parallel criteria + merge/dedupe** (name contains **and** tenantId/settings contains, etc.). Do **not** return an empty list solely because `/search` failed.
+5. **Debounce** — ~300ms on the search input; commit `debouncedSearch` to the server action; reset to page 0 when the committed term changes (same tick as the debounce commit to avoid a stale-page fetch).
+6. **Enrichment** — After search, attach related IDs the table shows (e.g. `attachWebsiteTenantIds`) so “View tenant IDs” still works.
+7. **Placeholder honesty** — Placeholder text must match real match fields.
+
+## Reference Implementation (Tenant Organizations)
+
+- List UI: [`TenantOrganizationList.tsx`](mdc:src/app/admin/tenant-management/components/TenantOrganizationList.tsx)
+- Server actions: [`organizationSelectServerActions.ts`](mdc:src/app/admin/tenant-management/organizations/organizationSelectServerActions.ts)
+  - `fetchTenantOrganizationListPageServer` — list page entry
+  - `searchWorkspaceOrganizationsServer` — `/search?q=` + legacy fallback
+  - `searchTenantOrganizationsForSelectServer` — parallel `organizationName` + `tenantIdContains` merge
+- Tenant ID resolution via settings: [`ApiServerActions.ts`](mdc:src/app/admin/tenant-management/organizations/ApiServerActions.ts) (`tenantIdContains` → `/api/tenant-settings?tenantId.contains=…` → load orgs)
+- Website IDs on rows: [`websiteTenantIdsServer.ts`](mdc:src/app/admin/tenant-management/organizations/websiteTenantIdsServer.ts)
+
+```typescript
+// ✅ DO: list loader — empty vs multi-field search
+export async function fetchTenantOrganizationListPageServer(params) {
+  const search = (params.search || '').trim();
+  if (!search) {
+    return fetchTenantOrganizations({ page, pageSize }, { /* status, sort */ });
+  }
+  const workspace = await searchWorkspaceOrganizationsServer({ query: search, page, pageSize, isActive });
+  return {
+    data: await attachWebsiteTenantIds(workspace.organizations),
+    totalCount: workspace.totalCount,
+    page,
+    pageSize,
+    totalPages: Math.ceil(workspace.totalCount / pageSize) || 1,
+  };
+}
+```
+
+```typescript
+// ✅ DO: /search failure → legacy name + tenantId merge (not empty [])
+if (!response.ok) {
+  return legacyPaged(); // searchTenantOrganizationsForSelectServer
+}
+```
+
+```tsx
+// ✅ DO: debounced list search via server action
+const result = await fetchTenantOrganizationListPageServer({
+  page: currentPage,
+  pageSize,
+  search: debouncedSearch,
+  subscriptionStatus: filters.subscriptionStatus,
+  isActive: filters.isActive,
+  sortBy: filters.sortBy,
+  sortOrder: filters.sortOrder,
+});
+```
+
+## Anti-Patterns
+
+```tsx
+// ❌ DON'T: name-only proxy filter when placeholder promises tenant ID / domain
+await fetch('/api/proxy/tenant-organizations?' + new URLSearchParams({
+  ...(filters.search && { 'organizationName.contains': filters.search }),
+}));
+```
+
+```typescript
+// ❌ DON'T: treat only 404 as fallback — 400 also means use legacy merge
+if (response.status === 404) return legacyPaged();
+if (!response.ok) throw new Error(...); // leaves list empty
+```
+
+```typescript
+// ❌ DON'T: on /search catch, return { organizations: [], totalCount: 0 } without legacy attempt
+```
+
+## Related Patterns
+
+- Typeahead pickers: [typeahead_search_combobox.mdc](mdc:.cursor/rules/typeahead_search_combobox.mdc)
+- Tenant settings fielded search (`searchField` + `searchContains`): [`TenantSettingsList.tsx`](mdc:src/app/admin/tenant-management/components/TenantSettingsList.tsx)
+- Advanced org filter sheet: `/admin/tenant-management/organizations/search` ([`OrganizationSearchClient.tsx`](mdc:src/app/admin/tenant-management/organizations/search/OrganizationSearchClient.tsx))
+- Admin API: [nextjs_api_routes.mdc](mdc:.cursor/rules/nextjs_api_routes.mdc) — server actions + `fetchWithJwtRetry`, not client proxy for authenticated list mutations/filters when multi-field logic lives on the server
+
+## Checklist for New Admin List Search
+
+- [ ] Identified name **and** id/domain/email (or equivalent) match fields
+- [ ] Server action loads the page (empty → criteria list; query → multi-field)
+- [ ] Dedicated `/search?q=` used when available; **any** non-OK → parallel merge fallback
+- [ ] Search input debounced (~300ms); page resets on committed term change
+- [ ] Placeholder matches real behavior
+- [ ] Table enrichment (related IDs) still runs after search

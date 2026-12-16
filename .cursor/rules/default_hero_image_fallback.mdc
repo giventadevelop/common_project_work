@@ -1,0 +1,70 @@
+---
+description: Use homepage HeroSlider default (BUNDLED_EMERGENCY_HERO_IMAGE / default-hero.webp) for all event, membership, success, catalog, and hero-section fallbacks
+globs: src/app/events/**/*.{tsx,ts}, src/app/event/**/*.{tsx,ts}, src/app/membership/**/*.{tsx,ts}, src/app/api/event*/**/*, src/components/**/*.{tsx,ts}, src/lib/hero/**/*
+alwaysApply: false
+---
+
+# Default Hero Image Fallback (Homepage Fall Bike)
+
+## **Overview**
+Whenever a page needs a hero or loading image and real event media is missing (or still loading), use the **same** default as the homepage HeroSlider — `BUNDLED_EMERGENCY_HERO_IMAGE` (`default-hero.webp`). Applies across:
+
+- Event detail (`/events/[id]`)
+- Tickets / checkout / donation / Event Cube / GiveButter flows
+- Events catalog and homepage event bands
+- Payment success, ticket QR, loading overlays
+- Membership success / QR
+- Homepage hero slideshow and hero sections (already correct)
+
+Do **not** use the old JPEG placeholder or the selling-tickets vector graphic.
+
+## **Canonical asset**
+
+- **Constant:** [`BUNDLED_EMERGENCY_HERO_IMAGE`](mdc:src/lib/hero/defaultHeroImages.ts)
+- **Path:** `/images/hero_section/hero_images/fallback/default-hero.webp`
+- **Source art:** `md-strikers-default-home-page-hero.png` (fall bike / platform emergency hero)
+- **Already correct:** [`HeroSlider.tsx`](mdc:src/components/fc-united/HeroSlider.tsx), [`FcUnitedHomePage.tsx`](mdc:src/components/fc-united/FcUnitedHomePage.tsx), [`HeroSection.tsx`](mdc:src/components/HeroSection.tsx), [`charity-sections/HeroSection.tsx`](mdc:src/components/charity-sections/HeroSection.tsx)
+
+## **When to use it**
+
+- Page-load hero **before** the event flyer / featured image is available
+- Mid-page loading placeholders on tickets / checkout / payment-success flows
+- Final fallback when flyer and featured media are missing
+- Catalog / card stock image constant (`DEFAULT_EVENT_IMAGE`) — still treat as non-usable for “real media” checks via `isUsableEventImage`
+
+## **DO / DON'T**
+
+```typescript
+// ✅ DO: Import the shared constant
+import { BUNDLED_EMERGENCY_HERO_IMAGE } from '@/lib/hero/defaultHeroImages';
+
+const defaultHeroImageUrl = BUNDLED_EMERGENCY_HERO_IMAGE;
+const heroImageUrl = heroImage?.fileUrl || BUNDLED_EMERGENCY_HERO_IMAGE;
+
+// Loading placeholder
+<Image src={BUNDLED_EMERGENCY_HERO_IMAGE} alt="Loading tickets" ... />
+
+// ❌ DON'T: Old generic placeholder JPEG
+'/images/default_placeholder_hero_image.jpeg'
+
+// ❌ DON'T: Alternate stock hero
+'/images/default-event-hero.jpg'
+
+// ❌ DON'T: Selling-tickets vector loading graphic
+'/images/selling-tickets-vector-loading-image.jpg'
+
+// ❌ DON'T: Hardcode a different fallback path in hero or event flow pages
+'/images/some-other-hero.jpg'
+```
+
+## **Reference implementations**
+
+- Event details fallback: [`src/app/events/[id]/EventDetailsClient.tsx`](mdc:src/app/events/[id]/EventDetailsClient.tsx)
+- Tickets loading + fallback: [`src/app/events/[id]/tickets/page.tsx`](mdc:src/app/events/[id]/tickets/page.tsx)
+- Stripe web-client twin: [`src/app/events/[id]/tickets-stripe-web-client/page.tsx`](mdc:src/app/events/[id]/tickets-stripe-web-client/page.tsx)
+- Catalog / card stock + usable-image filter: [`src/components/fc-united/homeEventDisplay.ts`](mdc:src/components/fc-united/homeEventDisplay.ts)
+- Constant definition: [`src/lib/hero/defaultHeroImages.ts`](mdc:src/lib/hero/defaultHeroImages.ts)
+
+## **Tenant overrides**
+
+Tenants replace the file under `public/images/hero_section/hero_images/fallback/default-hero.webp`. Do **not** hardcode a different path in hero or ticket components — always import `BUNDLED_EMERGENCY_HERO_IMAGE`.
